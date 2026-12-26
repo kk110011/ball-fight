@@ -1,0 +1,17 @@
+# 构建产物
+build/
+out/
+cmake-build-*/
+
+# 可执行与调试产物（Windows）
+*.exe
+*.pdb
+*.ilk
+*.obj
+*.idb
+
+# IDE / 工具
+.vs/
+.vscode/
+.idea/
+*.log
