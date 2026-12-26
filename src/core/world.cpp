@@ -11,6 +11,9 @@ namespace {
 
 constexpr double kDegToRad = std::numbers::pi / 180.0;
 
+// 视觉特效 RNG 的种子扰动（与主随机流隔离，保证特效不影响对局结果）
+constexpr Rng::Seed kFxSeedSalt = 0x9e3779b97f4a7c15ULL;
+
 double BaseInterval(AttackKind kind) {
   return kind == AttackKind::kSniper ? kSniper.interval : kShotgun.interval;
 }
@@ -24,7 +27,8 @@ void ClampBallInsideArena(Ball& ball) {
 
 }  // namespace
 
-World::World(Rng::Seed seed) : rng_(seed), seed_(seed) {
+World::World(Rng::Seed seed)
+    : rng_(seed), fx_rng_(seed ^ kFxSeedSalt), seed_(seed) {
   red_.team = Team::kRed;
   red_.attack = AttackKind::kSniper;
   blue_.team = Team::kBlue;
@@ -87,9 +91,10 @@ void World::Step() {
 
   MoveProjectiles(dt);
   ResolveProjectileHits();
+  UpdateEffects(dt);
 
-  red_.hit_flash = std::max(0.0, red_.hit_flash - dt * 3.0);
-  blue_.hit_flash = std::max(0.0, blue_.hit_flash - dt * 3.0);
+  red_.hit_flash = std::max(0.0, red_.hit_flash - dt * 2.2);
+  blue_.hit_flash = std::max(0.0, blue_.hit_flash - dt * 2.2);
 
   UpdateResult();
 }
@@ -244,9 +249,54 @@ void World::ResolveProjectileHits() {
     } else {
       ++blue_hits_;
     }
+    SpawnHitEffects(p, victim);
   }
   std::erase_if(projectiles_,
                 [](const Projectile& p) { return p.dead; });
+}
+
+void World::SpawnHitEffects(const Projectile& bullet, const Ball& victim) {
+  constexpr int kSparkCount = 8;
+
+  // 扩散圆环：以受击球心为圆心向外扩散
+  Effect ring;
+  ring.kind = EffectKind::kRing;
+  ring.owner = bullet.owner;
+  ring.pos = victim.pos;
+  ring.lifetime = 0.35;
+  ring.value = victim.radius;  // 起始半径
+  effects_.push_back(ring);
+
+  // 飞溅火花：从命中点向外飞（方向 / 速度 / 寿命只用 fx_rng_）
+  for (int i = 0; i < kSparkCount; ++i) {
+    Effect spark;
+    spark.kind = EffectKind::kSpark;
+    spark.owner = bullet.owner;
+    spark.pos = bullet.pos;
+    spark.vel = FromAngle(fx_rng_.Angle()) * fx_rng_.Uniform(120.0, 320.0);
+    spark.lifetime = fx_rng_.Uniform(0.18, 0.32);
+    spark.value = fx_rng_.Uniform(2.5, 4.5);  // 火花半径
+    effects_.push_back(spark);
+  }
+
+  // 上浮伤害数字：从受击球上方飘起
+  Effect number;
+  number.kind = EffectKind::kDamageNumber;
+  number.owner = bullet.owner;
+  number.pos = {victim.pos.x, victim.pos.y - victim.radius - 4.0};
+  number.vel = {0.0, -80.0};
+  number.lifetime = 0.7;
+  number.value = bullet.damage;
+  effects_.push_back(number);
+}
+
+void World::UpdateEffects(double dt) {
+  for (Effect& e : effects_) {
+    e.age += dt;
+    e.pos = e.pos + e.vel * dt;
+  }
+  std::erase_if(effects_,
+                [](const Effect& e) { return e.age >= e.lifetime; });
 }
 
 void World::UpdateResult() {

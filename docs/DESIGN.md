@@ -60,6 +60,7 @@
 - 结束画面显示赢家 + 本局 seed；`R` 重开（新 seed）/ `Esc` 退出
 - seed 用 `random_device` 生成，或用 `--seed N` 指定
 - 渲染：球体中央居中显示当前 HP 数字；顶部 HUD 有血条、计时与 seed
+- 受击特效：球闪白 + 白色描边、扩散圆环、飞溅火花、上浮伤害数字
 
 ## 3. 物理公式
 
@@ -94,7 +95,8 @@ $$|\vec p_{\text{子弹}} - \vec p_{\text{球}}| < r_{\text{子弹}} + r_{\text{
 
 ## 4. 随机性审计表
 
-> 新增任何随机行为必须在此登记，并**只能**通过 `core/rng` 取随机数。
+> 新增任何随机行为必须在此登记：模拟随机走主 `Rng`；
+> 纯视觉特效可用独立的 `fx_rng_`（seed 派生，不扰动主随机流，不影响胜负）。
 
 | # | 随机项 | 分布 | 参数 | 发生时机 |
 |---|---|---|---|---|
@@ -107,6 +109,7 @@ $$|\vec p_{\text{子弹}} - \vec p_{\text{球}}| < r_{\text{子弹}} + r_{\text{
 | 7 | 瞄准偏差 | 角度 $U(-\sigma, +\sigma)$ | 狙击 σ=6° | 发射 |
 | 8 | 闪避判定 | $\text{Bernoulli}(p)$，$r < p$ 判 MISS | 狙击 p=15% | 命中瞬间 |
 | 9 | 每局 seed | `random_device` 或 `--seed N` | — | 开局 |
+| 10 | 命中火花（纯视觉） | 角度 $U(0,2\pi)$、速度 $U(120,320)$、寿命 $U(0.18,0.32)$、半径 $U(2.5,4.5)$ | 独立 `fx_rng_`（seed 异或常量派生） | 命中瞬间 |
 
 ## 5. 参数表（以 `core/config.h` 为准）
 
@@ -141,7 +144,7 @@ src/
 │   ├── vec2.h            二维向量（+ - * 点积 长度 FromAngle）
 │   ├── rng.h/.cpp        mt19937_64 封装：Uniform / Angle / Chance
 │   ├── config.h          §5 参数表
-│   └── world.h/.cpp      实体（Ball / Projectile）+ 物理 + 攻击 + 胜负状态机
+│   └── world.h/.cpp      实体（Ball / Projectile / Effect）+ 物理 + 攻击 + 胜负 + 命中特效
 ├── app/
 │   ├── game.h/.cpp       控制层：真实时间 → 固定步长累加器推进 World
 │   └── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检

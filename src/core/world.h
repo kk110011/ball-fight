@@ -35,6 +35,19 @@ struct Projectile {
   bool dead = false;          // 本步内待移除（撞墙 / 命中）
 };
 
+// 命中特效（纯视觉，不影响模拟结果；随机数用独立的 fx RNG）。
+enum class EffectKind { kRing, kSpark, kDamageNumber };
+
+struct Effect {
+  EffectKind kind = EffectKind::kRing;
+  Team owner = Team::kRed;  // 决定颜色：来自哪一方的子弹
+  Vec2 pos;
+  Vec2 vel;                 // 火花 / 伤害数字的位移速度
+  double age = 0.0;
+  double lifetime = 0.3;
+  double value = 0.0;       // 圆环：起始半径；火花：半径；数字：伤害值
+};
+
 // 一局比赛的完整模拟（纯逻辑、零平台依赖）。
 // 固定步长推进；所有行为只取决于构造时的 seed。
 class World {
@@ -47,6 +60,7 @@ class World {
   const Ball& red() const { return red_; }
   const Ball& blue() const { return blue_; }
   const std::vector<Projectile>& projectiles() const { return projectiles_; }
+  const std::vector<Effect>& effects() const { return effects_; }
   double elapsed_time() const { return elapsed_; }
   MatchState state() const { return state_; }
   Rng::Seed seed() const { return seed_; }
@@ -63,13 +77,17 @@ class World {
   void FireShotgun(const Ball& shooter, const Ball& target);
   void MoveProjectiles(double dt);
   void ResolveProjectileHits();
+  void SpawnHitEffects(const Projectile& bullet, const Ball& victim);
+  void UpdateEffects(double dt);
   void UpdateResult();
 
   Rng rng_;
+  Rng fx_rng_;  // 纯视觉特效专用（seed 派生），不扰动主随机流
   Rng::Seed seed_;
   Ball red_;
   Ball blue_;
   std::vector<Projectile> projectiles_;
+  std::vector<Effect> effects_;
   double elapsed_ = 0.0;
   MatchState state_ = MatchState::kOngoing;
   int red_shots_ = 0;

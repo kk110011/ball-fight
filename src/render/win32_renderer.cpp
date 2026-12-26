@@ -95,6 +95,7 @@ class Win32Renderer final : public Renderer {
 
   void OnKeyDown(WPARAM key);
   void DrawBall(const Ball& ball, HBRUSH base_brush, COLORREF base_color);
+  void DrawEffects(const World& world);
   void DrawHpBar(int x, int y, int width, int height, double ratio,
                  HBRUSH fill_brush);
   void DrawHud(const World& world);
@@ -112,7 +113,8 @@ class Win32Renderer final : public Renderer {
   bool restart_requested_ = false;
 
   HFONT font_small_ = nullptr;
-  HFONT font_ball_ = nullptr;  // 球内血量数字
+  HFONT font_ball_ = nullptr;    // 球内血量数字
+  HFONT font_damage_ = nullptr;  // 上浮伤害数字
   HFONT font_big_ = nullptr;
   HBRUSH brush_background_ = nullptr;
   HBRUSH brush_arena_ = nullptr;
@@ -135,6 +137,7 @@ Win32Renderer::~Win32Renderer() {
 
   for (HGDIOBJ obj : {static_cast<HGDIOBJ>(font_small_),
                       static_cast<HGDIOBJ>(font_ball_),
+                      static_cast<HGDIOBJ>(font_damage_),
                       static_cast<HGDIOBJ>(font_big_),
                       static_cast<HGDIOBJ>(brush_background_),
                       static_cast<HGDIOBJ>(brush_arena_),
@@ -198,6 +201,11 @@ bool Win32Renderer::Init() {
                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                            DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+  font_damage_ = CreateFontW(-24, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE,
+                             L"Microsoft YaHei UI");
   font_big_ = CreateFontW(-56, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -297,6 +305,8 @@ void Win32Renderer::Draw(const World& world) {
   DrawBall(world.red(), brush_red_, kColorRed);
   DrawBall(world.blue(), brush_blue_, kColorBlue);
 
+  DrawEffects(world);  // 特效画在球之上，保证可见
+
   DrawHud(world);
   if (world.state() != MatchState::kOngoing) {
     DrawEndOverlay(world);
@@ -319,11 +329,23 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   const int cx = ToScreenX(ball.pos.x);
   const int cy = ToScreenY(ball.pos.y);
   const int r = ScaleLength(ball.radius);
-  const HGDIOBJ old_pen = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+
+  // 受击时再加一圈亮白描边，命中反馈更明显
+  HPEN flash_pen = nullptr;
+  HGDIOBJ old_pen = nullptr;
+  if (ball.hit_flash > 0.0) {
+    flash_pen = CreatePen(PS_SOLID, 4,
+                          MixColor(RGB(255, 255, 255), base_color,
+                                   1.0 - ball.hit_flash));
+    old_pen = SelectObject(mem_dc_, flash_pen);
+  } else {
+    old_pen = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+  }
   const HGDIOBJ old_brush = SelectObject(mem_dc_, brush);
   Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
   SelectObject(mem_dc_, old_brush);
   SelectObject(mem_dc_, old_pen);
+  if (flash_pen) DeleteObject(flash_pen);
 
   if (temporary) DeleteObject(brush);
 
@@ -339,6 +361,64 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   TextOutW(mem_dc_, cx - text_size.cx / 2, cy - text_size.cy / 2, text,
            text_len);
   SelectObject(mem_dc_, old_font);
+}
+
+void Win32Renderer::DrawEffects(const World& world) {
+  for (const Effect& e : world.effects()) {
+    const double t = std::clamp(e.age / e.lifetime, 0.0, 1.0);
+    // 颜色：子弹基色提亮一点，再随寿命淡入场地底色
+    const COLORREF base =
+        e.owner == Team::kRed ? kColorRedBullet : kColorBlueBullet;
+    const COLORREF color =
+        MixColor(MixColor(base, RGB(255, 255, 255), 0.25), kColorArena, t);
+
+    switch (e.kind) {
+      case EffectKind::kRing: {
+        // 以受击球心为圆心扩散的圆环
+        const int cx = ToScreenX(e.pos.x);
+        const int cy = ToScreenY(e.pos.y);
+        const int r = ScaleLength(e.value + 60.0 * t);
+        const HPEN pen = CreatePen(PS_SOLID, 4, color);
+        const HGDIOBJ old_pen = SelectObject(mem_dc_, pen);
+        const HGDIOBJ old_brush =
+            SelectObject(mem_dc_, GetStockObject(NULL_BRUSH));
+        Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
+        SelectObject(mem_dc_, old_pen);
+        SelectObject(mem_dc_, old_brush);
+        DeleteObject(pen);
+        break;
+      }
+      case EffectKind::kSpark: {
+        // 飞溅火花：小圆点
+        const int cx = ToScreenX(e.pos.x);
+        const int cy = ToScreenY(e.pos.y);
+        const int r = std::max(2, ScaleLength(e.value));
+        const HBRUSH brush = CreateSolidBrush(color);
+        const HGDIOBJ old_pen = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+        const HGDIOBJ old_brush = SelectObject(mem_dc_, brush);
+        Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
+        SelectObject(mem_dc_, old_pen);
+        SelectObject(mem_dc_, old_brush);
+        DeleteObject(brush);
+        break;
+      }
+      case EffectKind::kDamageNumber: {
+        // 上浮的伤害数字，如 "-20"
+        wchar_t text[16];
+        std::swprintf(text, 16, L"-%.0f", e.value);
+        const int len = static_cast<int>(std::wcslen(text));
+        const HGDIOBJ old_font = SelectObject(mem_dc_, font_damage_);
+        SetBkMode(mem_dc_, TRANSPARENT);
+        SetTextColor(mem_dc_, color);
+        SIZE size{};
+        GetTextExtentPoint32W(mem_dc_, text, len, &size);
+        TextOutW(mem_dc_, ToScreenX(e.pos.x) - size.cx / 2,
+                 ToScreenY(e.pos.y) - size.cy / 2, text, len);
+        SelectObject(mem_dc_, old_font);
+        break;
+      }
+    }
+  }
 }
 
 void Win32Renderer::DrawHpBar(int x, int y, int width, int height,
