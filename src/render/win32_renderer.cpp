@@ -87,6 +87,7 @@ class Win32Renderer final : public Renderer {
   // Renderer
   bool PumpMessages() override;
   bool TakeRestartRequest() override;
+  bool TakeMuteToggle() override;
   void Draw(const World& world) override;
   const void* FrameBits(int* width, int* height, int* stride) override;
 
@@ -114,6 +115,7 @@ class Win32Renderer final : public Renderer {
   void* dib_bits_ = nullptr;  // DIB 后台缓冲像素（录像用）
   bool running_ = true;
   bool restart_requested_ = false;
+  bool mute_toggle_requested_ = false;
 
   HFONT font_small_ = nullptr;
   HFONT font_ball_ = nullptr;    // 球内血量数字
@@ -265,6 +267,7 @@ LRESULT CALLBACK Win32Renderer::WndProc(HWND hwnd, UINT message,
 
 void Win32Renderer::OnKeyDown(WPARAM key) {
   if (key == 'R') restart_requested_ = true;
+  if (key == 'M') mute_toggle_requested_ = true;
   if (key == VK_ESCAPE) running_ = false;
 }
 
@@ -281,6 +284,12 @@ bool Win32Renderer::PumpMessages() {
 bool Win32Renderer::TakeRestartRequest() {
   const bool requested = restart_requested_;
   restart_requested_ = false;
+  return requested;
+}
+
+bool Win32Renderer::TakeMuteToggle() {
+  const bool requested = mute_toggle_requested_;
+  mute_toggle_requested_ = false;
   return requested;
 }
 

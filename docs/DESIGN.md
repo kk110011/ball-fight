@@ -77,7 +77,7 @@
 
 - HP ≤ 0 判负；**同一 tick 双亡 → 平局**
 - 60 s 超时：HP 高者胜，相等平局
-- 结束画面显示赢家；`R` 重开 / `Esc` 退出
+- 结束画面显示赢家；`R` 重开 / `M` 静音 / `Esc` 退出
 - seed 用 `random_device` 生成，或用 `--seed N` 指定；**seed 不显示在画面**，写入日志（控制台 + `ball_fight.log`）
 - 渲染：球体中央居中显示当前 HP 数字；顶部 HUD 有血条、计时
 - 受击特效：球闪白 + 白色描边、扩散圆环、飞溅火花、上浮伤害数字
@@ -86,9 +86,27 @@
 
 - 每局（含重开后的下一局）录制为 `recordings/match_<seed>.avi`
 - 容器：AVI（`MJPG`），每帧为 GDI+ 编码的 JPEG（质量 80，Windows 自带组件，零第三方依赖）
-- 帧率 30 fps，按**对局时间**定帧（与渲染帧率解耦）；对局结束后补录 1.5 s 结束画面再收尾
+- 帧率 60 fps，按**对局时间**定帧（与渲染帧率解耦）；主线程只拷贝像素入队，
+  JPEG 编码与写盘在工作线程（渲染跟不上时用重复帧补齐时间轴）；
+  对局结束后补录 1.5 s 结束画面再收尾
 - 帧源是渲染器的 DIB 后台缓冲（820×890，与窗口客户区一致，不含窗口边框）
 - 中途退出 / 重开时已录内容也会补写索引并保存；录像不改变模拟与随机流
+
+### 2.6 音效（窗口模式）
+
+- 程序化合成 PCM（44.1 kHz / 16-bit 单声道：正弦扫频 + 噪声 + 指数衰减），
+  用 Windows 自带 `waveOut`（winmm）播放，16 声道轮询回收；零素材文件、零第三方依赖
+- 命中音效按**攻击方球种**区分：
+
+| 事件 | 音色 |
+|---|---|
+| 狙击命中 | 清脆高频「叮」（1250→620 Hz，0.20 s） |
+| 散射命中 | 短促轻柔「嗒」（360→230 Hz，0.085 s） |
+| 地刺触伤 | 低沉金属「铛」+ 噪声（190→105 Hz，0.24 s） |
+
+- 结束音效：胜利 = 上行 C5-E5-G5-C6 琶音；平局 = G4→E4 两音
+- `M` 键静音 / 恢复（写入日志）；音频初始化失败时静音运行
+- 音效只读 World 的命中计数与对局状态（不改变模拟与随机流）
 
 ## 3. 物理公式
 
@@ -180,12 +198,14 @@ src/
 │   ├── game.h/.cpp       控制层：真实时间 → 固定步长累加器推进 World
 │   ├── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检
 │   └── video_recorder.h/.cpp  录像：VideoRecorder（MJPEG AVI 封装）+ MatchRecorder（随对局起止）
+├── audio/
+│   └── sound_player.h/.cpp    音效：程序化合成 PCM + waveOut 播放（SoundPlayer）
 └── render/
-    ├── renderer.h        渲染抽象接口（PumpMessages / TakeRestartRequest / Draw）
+    ├── renderer.h        渲染抽象接口（PumpMessages / TakeRestartRequest / TakeMuteToggle / Draw / FrameBits）
     └── win32_renderer.cpp  Win32 GDI 双缓冲窗口实现
 ```
 
-依赖方向：`app → core`、`app → render`、`render → core 的只读数据`；
+依赖方向：`app → core`、`app → render`、`render → core 的只读数据`、`audio → core 的只读数据`；
 **`core` 不 include 任何 Windows 头文件**。
 
 ## 7. 扩展指南：如何加第 3 种球

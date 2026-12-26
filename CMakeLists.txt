@@ -13,6 +13,7 @@ add_executable(ball_fight
   src/app/game.cpp
   src/app/headless.cpp
   src/app/video_recorder.cpp
+  src/audio/sound_player.cpp
   src/core/rng.cpp
   src/core/world.cpp
   src/render/win32_renderer.cpp
@@ -34,6 +35,6 @@ endif()
 if(WIN32)
   # 统一使用宽字符版 Windows API（IDC_ARROW 等宏会展开成 W 版本）
   target_compile_definitions(ball_fight PRIVATE UNICODE _UNICODE)
-  # gdiplus：录像的 JPEG 编码；ole32：CreateStreamOnHGlobal
-  target_link_libraries(ball_fight PRIVATE user32 gdi32 gdiplus ole32)
+  # gdiplus：录像的 JPEG 编码；ole32：CreateStreamOnHGlobal；winmm：waveOut 音效
+  target_link_libraries(ball_fight PRIVATE user32 gdi32 gdiplus ole32 winmm)
 endif()

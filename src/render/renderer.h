@@ -17,6 +17,9 @@ class Renderer {
   // 是否按下了 R（请求重开）。读取后自动清零。
   virtual bool TakeRestartRequest() = 0;
 
+  // 是否按下了 M（请求切换静音）。读取后自动清零。
+  virtual bool TakeMuteToggle() = 0;
+
   // 把 world 的当前状态画到屏幕。
   virtual void Draw(const World& world) = 0;
 

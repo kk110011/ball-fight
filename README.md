@@ -12,6 +12,8 @@
 - 对战双方可用 `--vs 红,蓝` 指定（`sniper` / `shotgun` / `spike`，默认 `sniper,shotgun`）
 - 随机性：出生位置 / 初始方向 / 攻击节奏 / 瞄准偏差 / 闪避判定，
   全部由单一 seed 控制，**同 seed 结果完全可复现**
+- 音效：程序化合成（无素材文件）——命中按攻击方球种区分（狙击叮 / 散射嗒 / 地刺铛），
+  胜利琶音 / 平局音；`M` 键静音
 - 胜负：HP ≤ 0 判负；60 秒超时按剩余血量判定；同时阵亡为平局
 
 ## 文档
@@ -42,7 +44,7 @@ cmake --build --preset release     # 构建
 | `ball_fight.exe --headless --games 1000 --seed 1 [--vs spike,sniper]` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
 | `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |
 
-窗口内操作：`R` 重开 / `Esc` 退出。
+窗口内操作：`R` 重开 / `M` 静音 / `Esc` 退出。
 
 日志：工作目录下的 `ball_fight.log` 记录每局 seed、胜负与录像路径（seed 不显示在画面上）。
 
@@ -53,6 +55,7 @@ src/
 ├── main.cpp              入口：命令行解析 + 窗口主循环 / 批跑分发
 ├── core/                 纯模拟层（零平台依赖）：vec2 / rng / config / world
 ├── app/                  控制层：game（固定步长累加器）/ headless（批跑统计）/ video_recorder（AVI 录像）
+├── audio/                音效：程序化合成 PCM + waveOut 播放（sound_player）
 └── render/               renderer 抽象接口 + win32_renderer（GDI 双缓冲）
 docs/                     DESIGN.md（设计真相源）/ HANDOFF.md（会话交接）
 ```

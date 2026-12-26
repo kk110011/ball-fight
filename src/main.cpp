@@ -18,6 +18,7 @@
 #include "app/game.h"
 #include "app/headless.h"
 #include "app/video_recorder.h"
+#include "audio/sound_player.h"
 #include "core/rng.h"
 #include "core/world.h"
 #include "render/renderer.h"
@@ -33,6 +34,8 @@ using ball_fight::MatchState;
 using ball_fight::ParseAttackKind;
 using ball_fight::Renderer;
 using ball_fight::Rng;
+using ball_fight::SoundPlayer;
+using ball_fight::Team;
 
 void PrintUsage() {
   std::printf(
@@ -43,7 +46,8 @@ void PrintUsage() {
       "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.avi\n"
       "  ball_fight.exe --headless [--games N] [--seed S]\n"
       "                                             无画面批跑（默认 1000 局）\n"
-      "  ball_fight.exe --frames N                  渲染 N 帧后自动退出（自测）\n");
+      "  ball_fight.exe --frames N                  渲染 N 帧后自动退出（自测）\n"
+      "  （窗口内按键：R 重开 · M 静音 · Esc 退出）\n");
 }
 
 bool ParseSeed(const char* text, Rng::Seed* out) {
@@ -111,6 +115,16 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
     LogLine("开始录像: " + path);
   }
 
+  SoundPlayer sound;
+  if (sound.Init()) {
+    LogLine("音效已开启（按 M 静音）");
+  } else {
+    LogLine("音效初始化失败，静音运行");
+  }
+  int prev_red_hits = 0;
+  int prev_blue_hits = 0;
+  MatchState prev_state = MatchState::kOngoing;
+
   using Clock = std::chrono::steady_clock;
   auto last_time = Clock::now();
   int frames = 0;
@@ -129,18 +143,44 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
       game.Restart(Rng::RandomSeed());
       LogLine("重开 seed=" + std::to_string(game.seed()));
       result_logged = false;
+      prev_red_hits = 0;
+      prev_blue_hits = 0;
+      prev_state = MatchState::kOngoing;
       if (const std::string path = recorder.BeginMatch(game.seed());
           !path.empty()) {
         LogLine("开始录像: " + path);
       }
     }
 
+    if (renderer->TakeMuteToggle()) {
+      sound.SetMuted(!sound.muted());
+      LogLine(sound.muted() ? "音效已静音（按 M 恢复）"
+                            : "音效已开启（按 M 静音）");
+    }
+
     game.Advance(dt);
     renderer->Draw(game.world());
 
-    // 录像：对局中按 30 fps 抓帧；结束后补录结束画面并自动收尾
+    // 录像：对局中按 60 fps 抓帧；结束后补录结束画面并自动收尾
     if (recorder.AfterDraw(game.world(), now)) {
       LogLine(SavedRecordingMessage(recorder));
+    }
+
+    // 音效：命中（按攻击方球种选音色）与结束（胜利 / 平局）
+    {
+      const ball_fight::World& world = game.world();
+      const int red_hits = world.hits(Team::kRed);
+      const int blue_hits = world.hits(Team::kBlue);
+      if (red_hits > prev_red_hits) sound.PlayHit(world.red().attack);
+      if (blue_hits > prev_blue_hits) sound.PlayHit(world.blue().attack);
+      prev_red_hits = red_hits;
+      prev_blue_hits = blue_hits;
+      const MatchState now_state = world.state();
+      if (now_state != prev_state) {
+        if (now_state != MatchState::kOngoing) sound.PlayEnd(now_state);
+        prev_state = now_state;
+      }
+      sound.Update();
     }
 
     // 对局结果写入日志（控制台 + ball_fight.log）
