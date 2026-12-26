@@ -34,8 +34,8 @@ namespace {
 constexpr double kEndCaptureSeconds = 1.5;  // 对局结束后补录的结束画面时长
 // 编码队列上限：队列满时丢新帧（正常机器上队列仅 0~2 帧）
 constexpr std::size_t kMaxQueuedFrames = 24;
-// 视频码率上限（bps）：1080×1172@60 的文字/线条画面 8 Mbps 足够清晰
-constexpr std::uint32_t kVideoBitrate = 8000000;
+// 视频码率上限（bps）：1080×1172@120 的文字/线条画面 12 Mbps 足够清晰
+constexpr std::uint32_t kVideoBitrate = 12000000;
 // AAC 音频码率（bytes/s，96 kbps 单声道）
 constexpr std::uint32_t kAudioBytesPerSec = 12000;
 // 音频每个采样块长度（0.1 s）
@@ -565,20 +565,22 @@ bool MatchRecorder::AfterDraw(const World& world,
     return false;
   }
 
-  // 对局结束：补录一段结束画面（显示胜负与操作提示）
-  const auto frame_interval =
-      std::chrono::duration<double>(1.0 / VideoRecorder::kFps);
-  const auto frame_interval_ticks =
+  // 对局结束：按 kFps 时间轴补录一段结束画面（显示胜负与操作提示）；
+  // 渲染跟不上时同战斗阶段一样用重复帧补齐时间轴
+  const auto interval =
       std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-          frame_interval);
+          std::chrono::duration<double>(1.0 / VideoRecorder::kFps));
   if (!end_phase_) {
     end_phase_ = true;
     end_phase_start_ = now;
-    last_end_capture_ = now - frame_interval_ticks;  // 结束画面立即抓一帧
+    next_end_capture_ = now;  // 结束画面立即抓一帧
   }
-  if (now - last_end_capture_ >= frame_interval_ticks) {
+  for (int extra = 0; extra < 8 && now >= next_end_capture_; ++extra) {
     GrabFrame();
-    last_end_capture_ = now;
+    next_end_capture_ += interval;
+  }
+  if (next_end_capture_ < now) {
+    next_end_capture_ = now + interval;  // 极端卡顿：跳过中间帧
   }
   if (now - end_phase_start_ >=
       std::chrono::duration_cast<std::chrono::steady_clock::duration>(

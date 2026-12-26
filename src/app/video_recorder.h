@@ -19,7 +19,8 @@ class World;
 // 主线程只负责把像素拷入队列、登记音效；编码与写盘在工作线程完成。
 class VideoRecorder {
  public:
-  static constexpr int kFps = 60;        // 录像帧率（按对局时间定帧）
+  // 录像帧率：与物理步长 kFixedDt=1/120 对齐，每个模拟步录一帧（真 120 fps）
+  static constexpr int kFps = 120;
   static constexpr int kOutWidth = 1080; // 输出视频宽（高按比例取偶数）
 
   VideoRecorder();
@@ -52,7 +53,7 @@ class VideoRecorder {
 };
 
 // 管理「随对局起止」的录像：开局录到对局结束，再补录 1.5 s 结束画面。
-// 渲染跟不上 60 fps 时用重复帧补齐时间轴，保证录像时长与对局时长一致。
+// 渲染跟不上 kFps 时用重复帧补齐时间轴，保证录像时长与对局时长一致。
 class MatchRecorder {
  public:
   MatchRecorder(Renderer* renderer, bool enabled);
@@ -85,7 +86,7 @@ class MatchRecorder {
   double next_capture_ = 0.0;  // 下一帧对应的对局时间（秒）
   bool end_phase_ = false;
   std::chrono::steady_clock::time_point end_phase_start_{};
-  std::chrono::steady_clock::time_point last_end_capture_{};
+  std::chrono::steady_clock::time_point next_end_capture_{};  // 结束画面下一帧时刻
 };
 
 }  // namespace ball_fight

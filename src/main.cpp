@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <mmsystem.h>  // timeBeginPeriod（WIN32_LEAN_AND_MEAN 下不在 windows.h 里）
 
 #include <chrono>
 #include <cstdio>
@@ -42,13 +43,24 @@ using ball_fight::SoundBank;
 using ball_fight::SoundPlayer;
 using ball_fight::Team;
 
+// 把系统定时器精度提到 1 ms。默认 Sleep(1) 实际睡约 15.6 ms，
+// 渲染循环只能跑到 ~60 Hz，跟不上 120 fps 录像（会补大量重复帧）。
+// 构造时提升、析构时还原。
+class TimerResolutionGuard {
+ public:
+  TimerResolutionGuard() { timeBeginPeriod(1); }
+  ~TimerResolutionGuard() { timeEndPeriod(1); }
+  TimerResolutionGuard(const TimerResolutionGuard&) = delete;
+  TimerResolutionGuard& operator=(const TimerResolutionGuard&) = delete;
+};
+
 void PrintUsage() {
   std::printf(
       "用法:\n"
       "  ball_fight.exe                             打开窗口对战（随机 seed）\n"
       "  ball_fight.exe --seed N                    指定 seed 打开窗口\n"
       "  ball_fight.exe --vs 红,蓝                   指定对战双方：sniper / shotgun / spike（默认 sniper,shotgun）\n"
-      "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.mp4（H.264）\n"
+      "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.mp4（H.264 120 fps + AAC 音效）\n"
       "  ball_fight.exe --headless [--games N] [--seed S]\n"
       "                                             无画面批跑（默认 1000 局）\n"
       "  ball_fight.exe --frames N                  渲染 N 帧后自动退出（自测）\n"
@@ -104,6 +116,9 @@ std::string SavedRecordingMessage(const MatchRecorder& recorder) {
 
 int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
               AttackKind red_kind, AttackKind blue_kind) {
+  // 主循环靠 Sleep(1) 限速：提精度后才能跑到数百 Hz，每步模拟都有新帧可录
+  TimerResolutionGuard timer_guard;
+
   std::unique_ptr<Renderer> renderer = ball_fight::CreateWin32Renderer();
   if (!renderer) {
     std::fprintf(stderr, "窗口创建失败\n");
@@ -167,7 +182,7 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
     game.Advance(dt);
     renderer->Draw(game.world());
 
-    // 录像：对局中按 60 fps 抓帧；结束后补录结束画面并自动收尾
+    // 录像：对局中按 120 fps 抓帧；结束后补录结束画面并自动收尾
     if (recorder.AfterDraw(game.world(), now)) {
       LogLine(SavedRecordingMessage(recorder));
     }
@@ -214,7 +229,7 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
     ++frames;
     if (max_frames > 0 && frames >= max_frames) break;
 
-    Sleep(1);  // 让出 CPU
+    Sleep(1);  // 让出 CPU（定时器已提至 1 ms，循环约数百 Hz）
   }
 
   if (recorder.active()) {

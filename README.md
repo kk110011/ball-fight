@@ -40,7 +40,7 @@ cmake --build --preset release     # 构建
 | `ball_fight.exe` | 打开窗口对战（随机 seed） |
 | `ball_fight.exe --seed N` | 指定 seed 开局（可复现） |
 | `ball_fight.exe --vs spike,sniper` | 指定对战双方：`sniper` / `shotgun` / `spike`（默认 `sniper,shotgun`） |
-| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.mp4`（MP4：1080p H.264 60fps + AAC 游戏音效） |
+| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.mp4`（MP4：1080p H.264 120fps + AAC 游戏音效） |
 | `ball_fight.exe --headless --games 1000 --seed 1 [--vs spike,sniper]` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
 | `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |
 
