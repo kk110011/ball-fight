@@ -11,7 +11,7 @@ inline constexpr double kFixedDt = 1.0 / 120.0; // 物理固定步长（秒）
 inline constexpr double kMaxMatchTime = 60.0;   // 单局时限（秒）
 
 // —— 球 ——
-inline constexpr double kBallRadius = 25.0;
+inline constexpr double kBallRadius = 40.0;
 inline constexpr double kBallHp = 100.0;
 inline constexpr double kBallBaseSpeed = 350.0;
 inline constexpr double kBallSpeedJitter = 0.10;  // 初速 × U(0.9, 1.1)
@@ -19,7 +19,7 @@ inline constexpr double kSpawnMargin = 60.0;      // 出生点（球心）距墙
 inline constexpr double kSpawnMinGap = 150.0;     // 两球出生最小间距
 
 // —— 子弹与攻击节奏 ——
-inline constexpr double kBulletRadius = 6.0;
+inline constexpr double kBulletRadius = 10.0;
 inline constexpr double kAttackIntervalJitter = 0.15;  // 间隔 × U(0.85, 1.15)
 inline constexpr double kInitialCooldownLo = 0.5;      // 首次冷却 = 间隔 × U(0.5, 1.0)
 

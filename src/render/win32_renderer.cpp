@@ -47,6 +47,7 @@ constexpr COLORREF kColorOverlay = RGB(14, 14, 18);
 constexpr COLORREF kColorHpBack = RGB(55, 55, 65);
 constexpr COLORREF kColorText = RGB(230, 230, 235);
 constexpr COLORREF kColorTextDim = RGB(150, 150, 165);
+constexpr COLORREF kColorHpText = RGB(255, 255, 255);  // 球内血量数字
 constexpr COLORREF kColorRed = RGB(235, 70, 70);
 constexpr COLORREF kColorBlue = RGB(70, 130, 240);
 constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
@@ -111,6 +112,7 @@ class Win32Renderer final : public Renderer {
   bool restart_requested_ = false;
 
   HFONT font_small_ = nullptr;
+  HFONT font_ball_ = nullptr;  // 球内血量数字
   HFONT font_big_ = nullptr;
   HBRUSH brush_background_ = nullptr;
   HBRUSH brush_arena_ = nullptr;
@@ -132,6 +134,7 @@ Win32Renderer::~Win32Renderer() {
   if (mem_dc_) DeleteDC(mem_dc_);
 
   for (HGDIOBJ obj : {static_cast<HGDIOBJ>(font_small_),
+                      static_cast<HGDIOBJ>(font_ball_),
                       static_cast<HGDIOBJ>(font_big_),
                       static_cast<HGDIOBJ>(brush_background_),
                       static_cast<HGDIOBJ>(brush_arena_),
@@ -191,6 +194,10 @@ bool Win32Renderer::Init() {
                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                             DEFAULT_PITCH | FF_DONTCARE,
                             L"Microsoft YaHei UI");
+  font_ball_ = CreateFontW(-18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                           DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
   font_big_ = CreateFontW(-56, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -319,6 +326,19 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   SelectObject(mem_dc_, old_pen);
 
   if (temporary) DeleteObject(brush);
+
+  // 球内居中显示当前血量，观战更直观
+  wchar_t text[16];
+  std::swprintf(text, 16, L"%.0f", std::max(0.0, ball.hp));
+  const int text_len = static_cast<int>(std::wcslen(text));
+  const HGDIOBJ old_font = SelectObject(mem_dc_, font_ball_);
+  SetBkMode(mem_dc_, TRANSPARENT);
+  SetTextColor(mem_dc_, kColorHpText);
+  SIZE text_size{};
+  GetTextExtentPoint32W(mem_dc_, text, text_len, &text_size);
+  TextOutW(mem_dc_, cx - text_size.cx / 2, cy - text_size.cy / 2, text,
+           text_len);
+  SelectObject(mem_dc_, old_font);
 }
 
 void Win32Renderer::DrawHpBar(int x, int y, int width, int height,
