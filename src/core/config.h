@@ -12,7 +12,7 @@ inline constexpr double kMaxMatchTime = 60.0;   // 单局时限（秒）
 
 // —— 球 ——
 inline constexpr double kBallRadius = 40.0;
-inline constexpr double kBallHp = 100.0;
+inline constexpr double kBallHp = 160.0;
 inline constexpr double kBallBaseSpeed = 350.0;
 inline constexpr double kBallSpeedJitter = 0.10;  // 初速 × U(0.9, 1.1)
 inline constexpr double kSpawnMargin = 60.0;      // 出生点（球心）距墙 ≥ 60
@@ -48,7 +48,7 @@ inline constexpr ShotgunConfig kShotgun{};
 struct SpikeConfig {
   double contact_damage = 60.0;    // 尖刺接触一次的伤害
   double cooldown = 1.0;           // 两次触伤之间的冷却（秒）
-  double speed_multiplier = 1.4;   // 初速倍率（撞得更勤，接触机会更多）
+  double speed_multiplier = 1.45;  // 初速倍率（撞得更勤，接触机会更多）
 };
 inline constexpr SpikeConfig kSpike{};
 
