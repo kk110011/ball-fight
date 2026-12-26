@@ -40,7 +40,7 @@ cmake --build --preset release     # 构建
 | `ball_fight.exe` | 打开窗口对战（随机 seed） |
 | `ball_fight.exe --seed N` | 指定 seed 开局（可复现） |
 | `ball_fight.exe --vs spike,sniper` | 指定对战双方：`sniper` / `shotgun` / `spike`（默认 `sniper,shotgun`） |
-| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.mp4`（MP4 H.264，60fps） |
+| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.mp4`（MP4：1080p H.264 60fps + AAC 游戏音效） |
 | `ball_fight.exe --headless --games 1000 --seed 1 [--vs spike,sniper]` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
 | `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |
 
@@ -55,7 +55,7 @@ src/
 ├── main.cpp              入口：命令行解析 + 窗口主循环 / 批跑分发
 ├── core/                 纯模拟层（零平台依赖）：vec2 / rng / config / world
 ├── app/                  控制层：game（固定步长累加器）/ headless（批跑统计）/ video_recorder（MP4 录像）
-├── audio/                音效：程序化合成 PCM + waveOut 播放（sound_player）
+├── audio/                音效：程序化合成 PCM（sound_bank）+ waveOut 播放（sound_player），也混入录像音轨
 └── render/               renderer 抽象接口 + win32_renderer（GDI 双缓冲）
 docs/                     DESIGN.md（设计真相源）/ HANDOFF.md（会话交接）
 ```

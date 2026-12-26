@@ -86,16 +86,17 @@
 ### 2.5 录像（`--record`）
 
 - 每局（含重开后的下一局）录制为 `recordings/match_<seed>.mp4`
-- 容器 / 编码：**MP4（H.264）**，Media Foundation SinkWriter（Windows 自带编码器，零第三方依赖）；
-  码率上限 8 Mbps（实测简单画面约 2 Mbps，24 s 录像约 6~7 MB）
-- 输入帧：渲染器 DIB 后台缓冲（BGRA，top-down，820×890）→ 工作线程自行转 NV12（BT.601；宽高需偶数）
-  → SinkWriter 编码（不依赖系统颜色转换器）
-- 帧率 60 fps，按**对局时间**定帧（与渲染帧率解耦）；主线程只拷贝像素入队，
-  转换 / 编码 / 写盘在工作线程（渲染跟不上时用重复帧补齐时间轴）；
-  对局结束后补录 1.5 s 结束画面再收尾
-- 帧源是渲染器的 DIB 后台缓冲（820×890，与窗口客户区一致，不含窗口边框）
+- 容器 / 编码：**MP4**，视频 **H.264**（1080×1172，60 fps，码率上限 8 Mbps，实测 ~4 Mbps）
+  + 音频 **AAC**（44.1 kHz 单声道，96 kbps）；Media Foundation SinkWriter（Windows 自带，零第三方依赖）
+- 视频管线：渲染器 DIB 后台缓冲（BGRA，top-down，820×890）→ 工作线程用定点双线性映射表
+  放大到 1080×1172 → 自行转 NV12（BT.601，宽高偶数）→ SinkWriter 编码
+- 音频管线：游戏触发音效时，主线程把同一份 `SoundBank` 的 PCM 追加到录像混音缓冲
+  （按对局时间定位、叠加混音）；工作线程写每帧视频后**按时间同步写入音频块**
+  （⚠️ SinkWriter 多流必须交错推进时间戳，否则 WriteSample 会被阻塞）
+- 帧率 60 fps，按**对局时间**定帧（与渲染帧率解耦）；主线程只拷贝像素入队；
+  渲染跟不上时用重复帧补齐时间轴；对局结束后补录 1.5 s 结束画面再收尾
 - 中途退出 / 重开时已录内容也会保存（Finalize 写 MP4 尾部）；录像不改变模拟与随机流
-- ⚠️ H.264 编码器缺失（极少数精简版系统）时录像启动失败，游戏仍可正常玩
+- ⚠️ H.264 / AAC 编码器缺失（极少数精简版系统）时录像启动失败，游戏仍可正常玩
 
 ### 2.6 音效（窗口模式）
 
@@ -112,6 +113,7 @@
 - 结束音效：胜利 = 上行 C5-E5-G5-C6 琶音；平局 = G4→E4 两音
 - `M` 键静音 / 恢复（写入日志）；音频初始化失败时静音运行
 - 音效只读 World 的命中计数与对局状态（不改变模拟与随机流）
+- 录像时同一份 `SoundBank` 音效也会混入 MP4 的 AAC 音轨（见 §2.5）
 
 ## 3. 物理公式
 
@@ -202,9 +204,10 @@ src/
 ├── app/
 │   ├── game.h/.cpp       控制层：真实时间 → 固定步长累加器推进 World
 │   ├── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检
-│   └── video_recorder.h/.cpp  录像：VideoRecorder（Media Foundation H.264→MP4）+ MatchRecorder（随对局起止）
+│   └── video_recorder.h/.cpp  录像：VideoRecorder（MF H.264 1080p + AAC 音轨）+ MatchRecorder（随对局起止）
 ├── audio/
-│   └── sound_player.h/.cpp    音效：程序化合成 PCM + waveOut 播放（SoundPlayer）
+│   ├── sound_bank.h/.cpp      音效数据：程序化合成 PCM（播放与录像混音共用）
+│   └── sound_player.h/.cpp    音效播放：waveOut 16 声道（SoundPlayer）
 └── render/
     ├── renderer.h        渲染抽象接口（PumpMessages / TakeRestartRequest / TakeMuteToggle / Draw / FrameBits）
     └── win32_renderer.cpp  Win32 GDI 双缓冲窗口实现

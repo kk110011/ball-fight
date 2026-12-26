@@ -18,6 +18,7 @@
 #include "app/game.h"
 #include "app/headless.h"
 #include "app/video_recorder.h"
+#include "audio/sound_bank.h"
 #include "audio/sound_player.h"
 #include "core/rng.h"
 #include "core/world.h"
@@ -27,13 +28,17 @@ namespace {
 
 using ball_fight::AttackKind;
 using ball_fight::AttackKindName;
+using ball_fight::EndSample;
 using ball_fight::Game;
 using ball_fight::HeadlessOptions;
+using ball_fight::HitSample;
+using ball_fight::MakeSoundBank;
 using ball_fight::MatchRecorder;
 using ball_fight::MatchState;
 using ball_fight::ParseAttackKind;
 using ball_fight::Renderer;
 using ball_fight::Rng;
+using ball_fight::SoundBank;
 using ball_fight::SoundPlayer;
 using ball_fight::Team;
 
@@ -115,7 +120,8 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
     LogLine("开始录像: " + path);
   }
 
-  SoundPlayer sound;
+  const SoundBank sound_bank = MakeSoundBank();
+  SoundPlayer sound(sound_bank);
   if (sound.Init()) {
     LogLine("音效已开启（按 M 静音）");
   } else {
@@ -166,18 +172,29 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
       LogLine(SavedRecordingMessage(recorder));
     }
 
-    // 音效：命中（按攻击方球种选音色）与结束（胜利 / 平局）
+    // 音效：命中（按攻击方球种选音色）与结束（胜利 / 平局）；
+    // 同时按对局时间登记进录像（若在录像），这样导出的 MP4 里也有声音
     {
       const ball_fight::World& world = game.world();
       const int red_hits = world.hits(Team::kRed);
       const int blue_hits = world.hits(Team::kBlue);
-      if (red_hits > prev_red_hits) sound.PlayHit(world.red().attack);
-      if (blue_hits > prev_blue_hits) sound.PlayHit(world.blue().attack);
+      const double game_time = world.elapsed_time();
+      if (red_hits > prev_red_hits) {
+        sound.PlayHit(world.red().attack);
+        recorder.AddSfx(HitSample(sound_bank, world.red().attack), game_time);
+      }
+      if (blue_hits > prev_blue_hits) {
+        sound.PlayHit(world.blue().attack);
+        recorder.AddSfx(HitSample(sound_bank, world.blue().attack), game_time);
+      }
       prev_red_hits = red_hits;
       prev_blue_hits = blue_hits;
       const MatchState now_state = world.state();
       if (now_state != prev_state) {
-        if (now_state != MatchState::kOngoing) sound.PlayEnd(now_state);
+        if (now_state != MatchState::kOngoing) {
+          sound.PlayEnd(now_state);
+          recorder.AddSfx(EndSample(sound_bank, now_state), game_time);
+        }
         prev_state = now_state;
       }
       sound.Update();

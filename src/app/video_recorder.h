@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 
+#include "audio/sound_bank.h"
 #include "core/rng.h"
 
 namespace ball_fight {
@@ -12,12 +13,14 @@ namespace ball_fight {
 class Renderer;
 class World;
 
-// 对局录像：把渲染帧转成 NV12，经 Media Foundation（SinkWriter）
-// 编码为 H.264 并封装成 MP4 文件。Windows 自带组件，零第三方依赖。
-// 主线程只负责把像素拷入队列，编码与写盘在工作线程完成，避免拖慢渲染。
+// 对局录像：把渲染帧放大到 1080 宽，经 Media Foundation（SinkWriter）
+// 编码为 H.264，同时把游戏音效按时间线混成 AAC 音轨，封装成 MP4。
+// Windows 自带组件，零第三方依赖。
+// 主线程只负责把像素拷入队列、登记音效；编码与写盘在工作线程完成。
 class VideoRecorder {
  public:
-  static constexpr int kFps = 60;  // 录像帧率（按对局时间定帧）
+  static constexpr int kFps = 60;        // 录像帧率（按对局时间定帧）
+  static constexpr int kOutWidth = 1080; // 输出视频宽（高按比例取偶数）
 
   VideoRecorder();
   ~VideoRecorder();
@@ -27,14 +30,19 @@ class VideoRecorder {
   bool active() const;
   int frame_count() const;
 
-  // 创建 MP4 文件并启动编码线程（path 以 .mp4 结尾）。失败返回 false。
-  bool Start(const std::filesystem::path& path, int width, int height);
+  // 创建 MP4 文件并启动编码线程。src_width/height 为抓到的帧尺寸（如 820×890），
+  // 输出会等比放大到 kOutWidth 宽。失败返回 false。
+  bool Start(const std::filesystem::path& path, int src_width, int src_height);
 
   // 提交一帧：bgra 为 top-down 的 BGRA 像素，stride 为行字节数。
   // 只做像素拷贝入队（很快）；队列满（极端卡顿）时返回 false 并丢弃。
   bool AddFrame(const void* bgra, int stride);
 
-  // 等待队列处理完、写完 MP4 尾部并关闭文件；可重复调用。
+  // 登记一个音效：把 samples 叠加到录像时间线 at_seconds 处（越界自动截断）。
+  // 音效时间以「录像时间」计（对局中即对局时间 elapsed）。
+  void AddSfx(const Pcm& samples, double at_seconds);
+
+  // 等待队列处理完、写完音频与 MP4 尾部并关闭文件；可重复调用。
   void Finish();
 
  private:
@@ -56,6 +64,9 @@ class MatchRecorder {
   // 每帧 Draw 之后调用；返回 true 表示录像在本次调用中刚刚收尾。
   bool AfterDraw(const World& world,
                  std::chrono::steady_clock::time_point now);
+
+  // 登记音效到当前录像（未在录像时为空操作）。
+  void AddSfx(const Pcm& samples, double at_seconds);
 
   // 重开或退出前调用：把当前录像收尾（可重复调用）。
   void Finish();

@@ -14,8 +14,8 @@
   - 观感：球内居中显示 HP 数字（font_ball_）；球/子弹尺寸见下方「持久度」行
   - 命中特效：受击闪白 + 白描边、扩散圆环、8 粒飞溅火花、上浮伤害数字（`fx_rng_` 独立随机流）
   - 日志：`ball_fight.log`（开局/重开 seed、对局结果、录像路径）；画面上不再显示 seed
-  - 录像：`--record` → `recordings/match_<seed>.mp4`（MP4 / H.264，60 fps，Media Foundation SinkWriter；
-    工作线程自行 BGRA→NV12 转换；主线程只拷贝像素入队；对局结束补录 1.5 s 结束画面；中途退出也会 Finalize 保存）
+  - 录像：`--record` → `recordings/match_<seed>.mp4`（MP4：H.264 **1080×1172**@60fps + **AAC 音轨**（游戏音效混入），
+    Media Foundation SinkWriter；工作线程定点双线性放大 + 转 NV12、音视频交错写入；对局结束补录 1.5 s；24s ≈ 13 MB）
   - 地刺球 spike：撞到对手即触伤（数值见下方「持久度」行），普通球碰撞不掉血
   - `--vs 红,蓝` 可选对战双方：sniper / shotgun / spike（默认 sniper,shotgun）
   - 音效：程序化合成 PCM + waveOut（winmm）；命中按攻击方球种（狙击叮 / 散射嗒 / 地刺铛），
@@ -79,6 +79,7 @@ cmake --build --preset release
 | 2026-12-27 | 对局更持久：HP 100→160；地刺 speed_multiplier 1.4→1.45 重校 | 平均 14.5→22.7 s；三组合仍 ≈50% |
 | 2026-12-27 | 用户要求血量统一 100：HP 160→100，等比例降伤——狙击 20→13、散射 7→5 且间隔 1.4→1.6、地刺 60→40；地刺倍率 1.45→1.44 重校 | 击杀阈值不变（8 发 / 20 发 / 3 次触伤），时长仍 ~22.6 s |
 | 2026-12-27 | 录像容器 AVI(MJPEG) → **MP4(H.264)**：Media Foundation SinkWriter + 自转 NV12 | 用户要 mp4；Win 自带编码器仍零依赖，体积约 1/5（24s≈6~7MB） |
+| 2026-12-27 | 录像升级：1080 宽（双线性放大）+ 音效混入 AAC 音轨 | 用户需求（发抖音有声音、更清晰）；仍零第三方依赖；24s≈13MB |
 | 2026-12-27 | 音效：代码内合成 PCM + waveOut（无素材文件）；命中音色按攻击方球种区分；M 静音 | 零第三方依赖；用户需求（受击音效分角色 + 结束音效） |
 | 2026-12-27 | 结束标题改为球种名（「狙击球 获胜！」等），不再用红/蓝阵营 | 用户需求 |
 | 2026-12-27 | 观感：球半径 40→55、出生边距 60→80（球/场直径比 8%→11%）；命中率↑后重校：狙击 10、散射 4@1.63s、地刺 30、倍率 1.46 | 用户觉得棋盘太空；子弹半径试过 12 会使地刺对散射跌到 43.7% → 保持 10 |
@@ -106,6 +107,8 @@ cmake --build --preset release
     并链接 `winmm`；waveOut 声道用固定大小 vector（Init 时 resize，之后不扩容，保证 WAVEHDR 地址稳定）
 11. Media Foundation 录像：工作线程内 `CoInitializeEx` + `MFStartup/MFShutdown`；NV12 输入要求
     偶数宽高；必须 `Finalize()` 才写 moov（不调用则播放器打不开）；链接 mfplat/mfreadwrite/mfuuid
+12. SinkWriter 多流必须按时间戳**交错写**：把音频全留到最后写会让视频 WriteSample 阻塞
+    （实测 164 ms/帧 → 交错后 0.2 ms/帧，丢帧 161→225）；放大用预计算映射表 + 定点整数（~3.9 ms/帧）
 
 ## 复现注意
 

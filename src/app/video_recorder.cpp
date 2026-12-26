@@ -8,7 +8,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-// Media Foundation：SinkWriter 编码 H.264 → MP4
+// Media Foundation：SinkWriter 编码 H.264 视频 + AAC 音频 → MP4
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
@@ -16,6 +16,7 @@
 #include <objbase.h>
 
 #include <algorithm>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -33,8 +34,13 @@ namespace {
 constexpr double kEndCaptureSeconds = 1.5;  // 对局结束后补录的结束画面时长
 // 编码队列上限：队列满时丢新帧（正常机器上队列仅 0~2 帧）
 constexpr std::size_t kMaxQueuedFrames = 24;
-// 视频码率（bps）：820×890@60 的文字/线条画面 8 Mbps 足够清晰
-constexpr std::uint32_t kBitrate = 8000000;
+// 视频码率上限（bps）：1080×1172@60 的文字/线条画面 8 Mbps 足够清晰
+constexpr std::uint32_t kVideoBitrate = 8000000;
+// AAC 音频码率（bytes/s，96 kbps 单声道）
+constexpr std::uint32_t kAudioBytesPerSec = 12000;
+// 音频每个采样块长度（0.1 s）
+constexpr std::size_t kAudioChunkSamples =
+    static_cast<std::size_t>(kAudioSampleRate / 10);
 constexpr std::int64_t kHundredNsPerSecond = 10000000;  // 1 秒 = 1e7 个 100ns
 
 template <typename T>
@@ -45,9 +51,83 @@ void SafeRelease(T** ptr) {
   }
 }
 
+// 双线性缩放的坐标映射表（定点：权重 0~256；录制参数固定，构建一次复用）
+struct ScaleMap {
+  int dst_w = 0;
+  int dst_h = 0;
+  std::vector<int> x0, x1, wx;
+  std::vector<int> y0, y1, wy;
+};
+
+ScaleMap BuildScaleMap(int src_w, int src_h, int dst_w, int dst_h) {
+  ScaleMap map;
+  map.dst_w = dst_w;
+  map.dst_h = dst_h;
+  map.x0.resize(dst_w);
+  map.x1.resize(dst_w);
+  map.wx.resize(dst_w);
+  map.y0.resize(dst_h);
+  map.y1.resize(dst_h);
+  map.wy.resize(dst_h);
+  for (int x = 0; x < dst_w; ++x) {
+    const double fx = (x + 0.5) * src_w / dst_w - 0.5;
+    int x0 = static_cast<int>(std::floor(fx));
+    map.wx[x] = static_cast<int>((fx - x0) * 256.0 + 0.5);
+    if (map.wx[x] >= 256) {
+      x0 += 1;
+      map.wx[x] = 0;
+    }
+    map.x0[x] = std::clamp(x0, 0, src_w - 1);
+    map.x1[x] = std::clamp(x0 + 1, 0, src_w - 1);
+  }
+  for (int y = 0; y < dst_h; ++y) {
+    const double fy = (y + 0.5) * src_h / dst_h - 0.5;
+    int y0 = static_cast<int>(std::floor(fy));
+    map.wy[y] = static_cast<int>((fy - y0) * 256.0 + 0.5);
+    if (map.wy[y] >= 256) {
+      y0 += 1;
+      map.wy[y] = 0;
+    }
+    map.y0[y] = std::clamp(y0, 0, src_h - 1);
+    map.y1[y] = std::clamp(y0 + 1, 0, src_h - 1);
+  }
+  return map;
+}
+
+// BGRA（top-down）双线性缩放（源行跨度 = src_w*4；权重用定点 int 算，比浮点快）
+void ScaleBgraBilinear(const std::uint8_t* src, int src_w, const ScaleMap& map,
+                       std::uint8_t* dst) {
+  for (int y = 0; y < map.dst_h; ++y) {
+    const std::uint8_t* row0 =
+        src + static_cast<std::size_t>(map.y0[y]) * src_w * 4;
+    const std::uint8_t* row1 =
+        src + static_cast<std::size_t>(map.y1[y]) * src_w * 4;
+    const int wy = map.wy[y];
+    std::uint8_t* out =
+        dst + static_cast<std::size_t>(y) * map.dst_w * 4;
+
+    for (int x = 0; x < map.dst_w; ++x) {
+      const int x0 = map.x0[x];
+      const int x1 = map.x1[x];
+      const int wx = map.wx[x];
+      const std::uint8_t* p00 = row0 + static_cast<std::size_t>(x0) * 4;
+      const std::uint8_t* p01 = row0 + static_cast<std::size_t>(x1) * 4;
+      const std::uint8_t* p10 = row1 + static_cast<std::size_t>(x0) * 4;
+      const std::uint8_t* p11 = row1 + static_cast<std::size_t>(x1) * 4;
+      for (int c = 0; c < 3; ++c) {
+        const int top = p00[c] * (256 - wx) + p01[c] * wx;
+        const int bottom = p10[c] * (256 - wx) + p11[c] * wx;
+        out[x * 4 + c] = static_cast<std::uint8_t>(
+            (top * (256 - wy) + bottom * wy + 32768) >> 16);
+      }
+      out[x * 4 + 3] = 255;
+    }
+  }
+}
+
 // BGRA（top-down）→ NV12（BT.601 视频范围：上半 Y 平面 + 下半 UV 交错平面）。
 // 由我们自己转 NV12 而不是喂 RGB32：NV12 没有行序歧义，也不依赖系统装颜色转换器。
-// 宽高必须为偶数（窗口客户区 820×890 满足）。
+// 宽高必须为偶数。
 void ConvertBgraToNv12(const std::uint8_t* bgra, int stride, int width,
                        int height, std::uint8_t* nv12) {
   std::uint8_t* y_plane = nv12;
@@ -94,28 +174,40 @@ void ConvertBgraToNv12(const std::uint8_t* bgra, int stride, int width,
 }  // namespace
 
 struct VideoRecorder::Impl {
-  int width = 0;
+  int src_width = 0;   // 抓到的帧尺寸（窗口客户区）
+  int src_height = 0;
+  int width = 0;       // 输出尺寸（放大到 kOutWidth 宽，偶数高）
   int height = 0;
   std::filesystem::path path;  // 宽字符路径直接用
   int frame_count = 0;
 
-  // 线程同步（主线程：入队 / 工作线程：出队编码）
+  // 线程同步（主线程：入队 / 登记音效；工作线程：出队编码）
   std::thread worker;
   std::mutex mutex;
   std::condition_variable cv;
   std::deque<std::vector<std::uint8_t>> queue;
+  std::vector<std::int32_t> mix;  // 音效时间线混音缓冲（累加，防削波）
   bool stop = false;
   bool setup_done = false;
   bool setup_ok = false;
 
   // Media Foundation 对象（仅工作线程使用）
   IMFSinkWriter* writer = nullptr;
-  DWORD stream_index = 0;
+  DWORD video_stream = 0;
+  DWORD audio_stream = 0;
+  ScaleMap scale_map;  // 源尺寸 → 输出尺寸的缩放映射
+  std::size_t audio_written = 0;  // 已写到音轨的采样数
 
-  // 第 index 帧的时间戳（100ns 单位）
-  static std::int64_t SampleTime(int index) {
+  // 第 index 帧视频的时间戳（100ns 单位）
+  static std::int64_t VideoTime(int index) {
     return static_cast<std::int64_t>(index) * kHundredNsPerSecond /
            VideoRecorder::kFps;
+  }
+
+  // 第 sample 个音频采样的时间戳（100ns 单位）
+  static std::int64_t AudioTime(std::size_t sample) {
+    return static_cast<std::int64_t>(sample) * kHundredNsPerSecond /
+           kAudioSampleRate;
   }
 
   bool CreateWriter() {
@@ -127,23 +219,36 @@ struct VideoRecorder::Impl {
     attrs->Release();
     if (FAILED(create_hr) || !writer) return false;
 
-    // 输出：H.264 视频流
+    // —— 视频输出：H.264 ——
     IMFMediaType* out_type = nullptr;
     if (FAILED(MFCreateMediaType(&out_type))) return false;
     out_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     out_type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-    out_type->SetUINT32(MF_MT_AVG_BITRATE, kBitrate);
+    out_type->SetUINT32(MF_MT_AVG_BITRATE, kVideoBitrate);
     out_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     MFSetAttributeSize(out_type, MF_MT_FRAME_SIZE,
                        static_cast<UINT32>(width),
                        static_cast<UINT32>(height));
     MFSetAttributeRatio(out_type, MF_MT_FRAME_RATE, VideoRecorder::kFps, 1);
     MFSetAttributeRatio(out_type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    const HRESULT add_hr = writer->AddStream(out_type, &stream_index);
+    HRESULT hr = writer->AddStream(out_type, &video_stream);
     out_type->Release();
-    if (FAILED(add_hr)) return false;
+    if (FAILED(hr)) return false;
 
-    // 输入：NV12（由 ConvertBgraToNv12 自行转换）
+    // —— 音频输出：AAC（44.1 kHz 单声道）——
+    IMFMediaType* audio_out = nullptr;
+    if (FAILED(MFCreateMediaType(&audio_out))) return false;
+    audio_out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    audio_out->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
+    audio_out->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    audio_out->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kAudioSampleRate);
+    audio_out->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1);
+    audio_out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, kAudioBytesPerSec);
+    hr = writer->AddStream(audio_out, &audio_stream);
+    audio_out->Release();
+    if (FAILED(hr)) return false;
+
+    // —— 视频输入：NV12（由 ConvertBgraToNv12 自行转换）——
     IMFMediaType* in_type = nullptr;
     if (FAILED(MFCreateMediaType(&in_type))) return false;
     in_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
@@ -155,19 +260,39 @@ struct VideoRecorder::Impl {
                        static_cast<UINT32>(height));
     MFSetAttributeRatio(in_type, MF_MT_FRAME_RATE, VideoRecorder::kFps, 1);
     MFSetAttributeRatio(in_type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    const HRESULT set_hr =
-        writer->SetInputMediaType(stream_index, in_type, nullptr);
+    hr = writer->SetInputMediaType(video_stream, in_type, nullptr);
     in_type->Release();
-    if (FAILED(set_hr)) return false;
+    if (FAILED(hr)) return false;
+
+    // —— 音频输入：16bit PCM ——
+    IMFMediaType* audio_in = nullptr;
+    if (FAILED(MFCreateMediaType(&audio_in))) return false;
+    audio_in->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    audio_in->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+    audio_in->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    audio_in->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kAudioSampleRate);
+    audio_in->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1);
+    audio_in->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 2);
+    audio_in->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+                        kAudioSampleRate * 2);
+    hr = writer->SetInputMediaType(audio_stream, audio_in, nullptr);
+    audio_in->Release();
+    if (FAILED(hr)) return false;
 
     return SUCCEEDED(writer->BeginWriting());
   }
 
-  bool WriteOneFrame(const std::uint8_t* bgra, std::uint8_t* nv12,
-                     int index) {
-    ConvertBgraToNv12(bgra, width * 4, width, height, nv12);
+  std::size_t nv12_buffer_size() const {
+    return static_cast<std::size_t>(width) * height * 3 / 2;
+  }
 
-    const DWORD buffer_size = static_cast<DWORD>(nv12_buffer_size());
+  bool WriteOneFrame(const std::uint8_t* src_bgra,
+                     std::vector<std::uint8_t>* scaled,
+                     std::vector<std::uint8_t>* nv12, int index) {
+    ScaleBgraBilinear(src_bgra, src_width, scale_map, scaled->data());
+    ConvertBgraToNv12(scaled->data(), width * 4, width, height, nv12->data());
+
+    const DWORD buffer_size = static_cast<DWORD>(nv12->size());
     IMFMediaBuffer* buffer = nullptr;
     if (FAILED(MFCreateMemoryBuffer(buffer_size, &buffer))) return false;
     BYTE* dst = nullptr;
@@ -175,7 +300,7 @@ struct VideoRecorder::Impl {
       buffer->Release();
       return false;
     }
-    std::memcpy(dst, nv12, buffer_size);
+    std::memcpy(dst, nv12->data(), buffer_size);
     buffer->Unlock();
     buffer->SetCurrentLength(buffer_size);
 
@@ -187,16 +312,58 @@ struct VideoRecorder::Impl {
     sample->AddBuffer(buffer);
     buffer->Release();
 
-    sample->SetSampleTime(SampleTime(index));
-    sample->SetSampleDuration(SampleTime(index + 1) - SampleTime(index));
+    sample->SetSampleTime(VideoTime(index));
+    sample->SetSampleDuration(VideoTime(index + 1) - VideoTime(index));
 
-    const HRESULT hr = writer->WriteSample(stream_index, sample);
+    const HRESULT hr = writer->WriteSample(video_stream, sample);
     sample->Release();
     return SUCCEEDED(hr);
   }
 
-  std::size_t nv12_buffer_size() const {
-    return static_cast<std::size_t>(width) * height * 3 / 2;
+  // 把混好的音效轨按时间线写到 end_sample（不含）为止，与视频交错调用。
+  // SinkWriter 要求各流的时间戳大致同步推进，否则 WriteSample 会阻塞。
+  void WriteAudioUpTo(std::size_t end_sample) {
+    while (audio_written < end_sample) {
+      const std::size_t count =
+          std::min(kAudioChunkSamples, end_sample - audio_written);
+      const DWORD bytes =
+          static_cast<DWORD>(count * sizeof(std::int16_t));
+
+      IMFMediaBuffer* buffer = nullptr;
+      if (FAILED(MFCreateMemoryBuffer(bytes, &buffer))) return;
+      BYTE* dst = nullptr;
+      if (FAILED(buffer->Lock(&dst, nullptr, nullptr))) {
+        buffer->Release();
+        return;
+      }
+      auto* pcm = reinterpret_cast<std::int16_t*>(dst);
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (std::size_t i = 0; i < count; ++i) {
+          const std::size_t index = audio_written + i;
+          const std::int32_t value =
+              index < mix.size() ? mix[index] : 0;  // 尚未发生的时段为静音
+          pcm[i] = static_cast<std::int16_t>(std::clamp(value, -32768, 32767));
+        }
+      }
+      buffer->Unlock();
+      buffer->SetCurrentLength(bytes);
+
+      IMFSample* sample = nullptr;
+      if (FAILED(MFCreateSample(&sample))) {
+        buffer->Release();
+        return;
+      }
+      sample->AddBuffer(buffer);
+      buffer->Release();
+
+      const std::int64_t t0 = AudioTime(audio_written);
+      sample->SetSampleTime(t0);
+      sample->SetSampleDuration(AudioTime(audio_written + count) - t0);
+      writer->WriteSample(audio_stream, sample);
+      sample->Release();
+      audio_written += count;
+    }
   }
 
   void WorkerMain() {
@@ -212,6 +379,9 @@ struct VideoRecorder::Impl {
     cv.notify_all();
 
     if (ok) {
+      scale_map = BuildScaleMap(src_width, src_height, width, height);
+      std::vector<std::uint8_t> scaled(
+          static_cast<std::size_t>(width) * height * 4);
       std::vector<std::uint8_t> nv12(nv12_buffer_size());
       for (;;) {
         std::vector<std::uint8_t> pixels;
@@ -222,9 +392,15 @@ struct VideoRecorder::Impl {
           pixels = std::move(queue.front());
           queue.pop_front();
         }
-        WriteOneFrame(pixels.data(), nv12.data(), frame_count);
+        WriteOneFrame(pixels.data(), &scaled, &nv12, frame_count);
         ++frame_count;
+        // 音频与视频交错写入（时间戳同步推进；SinkWriter 不等的话会阻塞）
+        WriteAudioUpTo(static_cast<std::size_t>(frame_count) *
+                       kAudioSampleRate / VideoRecorder::kFps);
       }
+      // 收尾：把剩余音频（若有）写到视频结尾
+      WriteAudioUpTo(static_cast<std::size_t>(frame_count) *
+                     kAudioSampleRate / VideoRecorder::kFps);
       writer->Finalize();  // 写 MP4 尾部索引
     }
 
@@ -244,18 +420,20 @@ int VideoRecorder::frame_count() const {
   return impl_ ? impl_->frame_count : last_frame_count_;
 }
 
-bool VideoRecorder::Start(const std::filesystem::path& path, int width,
-                          int height) {
+bool VideoRecorder::Start(const std::filesystem::path& path, int src_width,
+                          int src_height) {
   Finish();  // 保险：确保上一个文件已写完
   last_frame_count_ = 0;
-  // NV12 要求偶数宽高
-  if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0) {
-    return false;
-  }
+  if (src_width <= 0 || src_height <= 0) return false;
 
   auto impl = std::make_unique<Impl>();
-  impl->width = width;
-  impl->height = height;
+  impl->src_width = src_width;
+  impl->src_height = src_height;
+  // 输出：等比放大到 kOutWidth 宽，高度取偶数（NV12 要求）
+  impl->width = kOutWidth;
+  impl->height = static_cast<int>(std::lround(
+      static_cast<double>(src_height) * impl->width / src_width));
+  if ((impl->height & 1) != 0) ++impl->height;
   impl->path = path;
   impl->worker = std::thread(&Impl::WorkerMain, impl.get());
 
@@ -276,12 +454,12 @@ bool VideoRecorder::AddFrame(const void* bgra, int stride) {
   if (!impl_) return false;
   Impl& m = *impl_;
 
-  // 只拷贝像素入队（很快）；NV12 转换与 H.264 编码在 WorkerMain 里做
-  const int row_bytes = m.width * 4;
+  // 只拷贝像素入队（很快）；放大、NV12 转换与 H.264 编码在 WorkerMain 里做
+  const int row_bytes = m.src_width * 4;
   std::vector<std::uint8_t> pixels(static_cast<std::size_t>(row_bytes) *
-                                   static_cast<std::size_t>(m.height));
+                                   static_cast<std::size_t>(m.src_height));
   const auto* src = static_cast<const std::uint8_t*>(bgra);
-  for (int y = 0; y < m.height; ++y) {
+  for (int y = 0; y < m.src_height; ++y) {
     std::memcpy(pixels.data() + static_cast<std::size_t>(y) * row_bytes,
                 src + static_cast<std::size_t>(y) * stride,
                 static_cast<std::size_t>(row_bytes));
@@ -294,6 +472,20 @@ bool VideoRecorder::AddFrame(const void* bgra, int stride) {
   }
   m.cv.notify_one();
   return true;
+}
+
+void VideoRecorder::AddSfx(const Pcm& samples, double at_seconds) {
+  if (!impl_ || samples.empty()) return;
+  Impl& m = *impl_;
+  const std::size_t start = static_cast<std::size_t>(
+      std::max(0.0, at_seconds) * kAudioSampleRate);
+  std::lock_guard<std::mutex> lock(m.mutex);
+  if (m.mix.size() < start + samples.size()) {
+    m.mix.resize(start + samples.size(), 0);
+  }
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    m.mix[start + i] += samples[i];  // 叠加混音（int32 存放，写 PCM 时再限幅）
+  }
 }
 
 void VideoRecorder::Finish() {
@@ -343,6 +535,10 @@ bool MatchRecorder::GrabFrame() {
   const void* bits = renderer_->FrameBits(&width, &height, &stride);
   if (!bits) return false;
   return writer_.AddFrame(bits, stride);
+}
+
+void MatchRecorder::AddSfx(const Pcm& samples, double at_seconds) {
+  writer_.AddSfx(samples, at_seconds);
 }
 
 bool MatchRecorder::AfterDraw(const World& world,

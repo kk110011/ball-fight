@@ -13,6 +13,7 @@ add_executable(ball_fight
   src/app/game.cpp
   src/app/headless.cpp
   src/app/video_recorder.cpp
+  src/audio/sound_bank.cpp
   src/audio/sound_player.cpp
   src/core/rng.cpp
   src/core/world.cpp

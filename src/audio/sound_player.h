@@ -2,20 +2,22 @@
 
 #include <memory>
 
+#include "audio/sound_bank.h"
 #include "core/world.h"
 
 namespace ball_fight {
 
-// 程序化合成的音效 + waveOut 播放（零第三方依赖、无需音频素材文件）。
+// 音效播放：waveOut 实时播放（零第三方依赖、无需音频素材文件）。
+// 音效数据来自 SoundBank（与录像混音共用同一份合成结果）。
 // 只在窗口模式使用；初始化失败（无音频设备等）时所有播放为空操作。
 class SoundPlayer {
  public:
-  SoundPlayer();
+  explicit SoundPlayer(SoundBank bank);
   ~SoundPlayer();
   SoundPlayer(const SoundPlayer&) = delete;
   SoundPlayer& operator=(const SoundPlayer&) = delete;
 
-  // 初始化音频设备并合成全部音效；失败返回 false（之后静默运行）。
+  // 初始化音频设备；失败返回 false（之后静默运行）。
   bool Init();
   void Shutdown();
 
@@ -33,6 +35,7 @@ class SoundPlayer {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
+  SoundBank bank_;
 };
 
 }  // namespace ball_fight
