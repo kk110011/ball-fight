@@ -37,7 +37,8 @@ if(WIN32)
   # 统一使用宽字符版 Windows API（IDC_ARROW 等宏会展开成 W 版本）
   target_compile_definitions(ball_fight PRIVATE UNICODE _UNICODE)
   # ole32：COM 初始化；winmm：waveOut 音效；
+  # msimg32：AlphaBlend（毒气云半透明贴图叠加）；
   # mfplat/mfreadwrite/mfuuid：Media Foundation 录像编码 H.264 → MP4
   target_link_libraries(ball_fight PRIVATE
-    user32 gdi32 ole32 winmm mfplat mfreadwrite mfuuid)
+    user32 gdi32 msimg32 ole32 winmm mfplat mfreadwrite mfuuid)
 endif()

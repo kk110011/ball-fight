@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cwchar>
 #include <memory>
@@ -78,6 +79,80 @@ int ScaleLength(double length) {
   return static_cast<int>(std::lround(length * kScale));
 }
 
+// —— 毒气贴图（程序化生成，预乘 alpha 的 32bpp DIB）——
+// 径向柔边 × 2 层 value noise 做出烟团的块状起伏，交给 AlphaBlend 半透明叠加，
+// 比实心圆自然得多；每种颜色生成几张不同纹理，按位置固定挑一张，轨迹不死板。
+constexpr int kGasSpriteSize = 256;   // 贴图边长（像素）
+constexpr int kGasVariantCount = 3;   // 每种颜色几张不同纹理
+
+std::uint32_t Hash2D(int x, int y, std::uint32_t seed) {
+  std::uint32_t h = static_cast<std::uint32_t>(x) * 374761393u +
+                    static_cast<std::uint32_t>(y) * 668265263u +
+                    seed * 2246822519u;
+  h ^= h >> 13;
+  h *= 1274126177u;
+  h ^= h >> 16;
+  return h;
+}
+
+// 平滑 value noise：格点随机值 + smoothstep 双线性插值，返回 [0, 1]
+double ValueNoise(double x, double y, std::uint32_t seed) {
+  const int x0 = static_cast<int>(std::floor(x));
+  const int y0 = static_cast<int>(std::floor(y));
+  const double fx = x - x0;
+  const double fy = y - y0;
+  const double sx = fx * fx * (3.0 - 2.0 * fx);
+  const double sy = fy * fy * (3.0 - 2.0 * fy);
+  const auto at = [seed](int gx, int gy) {
+    return static_cast<double>(Hash2D(gx, gy, seed) & 0xFFFFFFu) /
+           16777215.0;
+  };
+  const double top = at(x0, y0) * (1.0 - sx) + at(x0 + 1, y0) * sx;
+  const double bottom =
+      at(x0, y0 + 1) * (1.0 - sx) + at(x0 + 1, y0 + 1) * sx;
+  return top * (1.0 - sy) + bottom * sy;
+}
+
+// 生成一张毒气团贴图：径向柔边 × 噪声起伏，颜色预乘 alpha
+HBITMAP CreateGasSprite(COLORREF color, std::uint32_t seed) {
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = kGasSpriteSize;
+  bmi.bmiHeader.biHeight = -kGasSpriteSize;  // 负值 = top-down
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HBITMAP bitmap =
+      CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!bitmap || !bits) return nullptr;
+
+  const int cb = GetBValue(color);
+  const int cg = GetGValue(color);
+  const int cr = GetRValue(color);
+  auto* pixels = static_cast<std::uint8_t*>(bits);
+  for (int y = 0; y < kGasSpriteSize; ++y) {
+    for (int x = 0; x < kGasSpriteSize; ++x) {
+      const double nx = (x + 0.5) / kGasSpriteSize * 2.0 - 1.0;
+      const double ny = (y + 0.5) / kGasSpriteSize * 2.0 - 1.0;
+      const double r = std::sqrt(nx * nx + ny * ny);
+      const double edge = std::clamp(1.0 - r, 0.0, 1.0);
+      const double falloff = edge * edge * (3.0 - 2.0 * edge);  // smoothstep
+      const double puff = 0.55 * ValueNoise(x / 44.0, y / 44.0, seed) +
+                          0.45 * ValueNoise(x / 19.0, y / 19.0, seed + 977u);
+      const double alpha =
+          std::clamp(falloff * (0.30 + 0.70 * puff), 0.0, 1.0);
+      std::uint8_t* p =
+          pixels + (static_cast<std::size_t>(y) * kGasSpriteSize + x) * 4;
+      p[0] = static_cast<std::uint8_t>(cb * alpha);
+      p[1] = static_cast<std::uint8_t>(cg * alpha);
+      p[2] = static_cast<std::uint8_t>(cr * alpha);
+      p[3] = static_cast<std::uint8_t>(alpha * 255.0 + 0.5);
+    }
+  }
+  return bitmap;
+}
+
 // Win32 GDI 双缓冲渲染器：所有绘制先进内存位图，再一次性 BitBlt 到窗口。
 class Win32Renderer final : public Renderer {
  public:
@@ -133,6 +208,9 @@ class Win32Renderer final : public Renderer {
   HBRUSH brush_red_bullet_ = nullptr;
   HBRUSH brush_blue_bullet_ = nullptr;
   HPEN pen_border_ = nullptr;
+  // 毒气贴图：[0]=红方（黄绿） [1]=蓝方（青绿），每色 kGasVariantCount 张
+  HDC gas_dc_ = nullptr;
+  HBITMAP gas_sprites_[2][kGasVariantCount] = {};
 };
 
 Win32Renderer::~Win32Renderer() {
@@ -142,6 +220,13 @@ Win32Renderer::~Win32Renderer() {
   if (mem_dc_ && old_bmp_) SelectObject(mem_dc_, old_bmp_);
   if (back_bmp_) DeleteObject(back_bmp_);
   if (mem_dc_) DeleteDC(mem_dc_);
+
+  if (gas_dc_) DeleteDC(gas_dc_);
+  for (int owner = 0; owner < 2; ++owner) {
+    for (int v = 0; v < kGasVariantCount; ++v) {
+      if (gas_sprites_[owner][v]) DeleteObject(gas_sprites_[owner][v]);
+    }
+  }
 
   for (HGDIOBJ obj : {static_cast<HGDIOBJ>(font_small_),
                       static_cast<HGDIOBJ>(font_ball_),
@@ -226,6 +311,20 @@ bool Win32Renderer::Init() {
                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                           CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                           DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+
+  // 毒气贴图（红方黄绿 / 蓝方青绿，各 3 种噪声纹理变体）
+  gas_dc_ = CreateCompatibleDC(nullptr);
+  if (!gas_dc_) return false;
+  const COLORREF gas_colors[2] = {kColorGasRed, kColorGasBlue};
+  for (int owner = 0; owner < 2; ++owner) {
+    for (int v = 0; v < kGasVariantCount; ++v) {
+      gas_sprites_[owner][v] = CreateGasSprite(
+          gas_colors[owner],
+          7919u * static_cast<std::uint32_t>(v + 1) +
+              131u * static_cast<std::uint32_t>(owner + 1));
+      if (!gas_sprites_[owner][v]) return false;
+    }
+  }
   return true;
 }
 
@@ -420,30 +519,35 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
 }
 
 void Win32Renderer::DrawPoisonClouds(const World& world) {
+  if (!gas_dc_) return;
+  const HGDIOBJ old_bmp = SelectObject(gas_dc_, gas_sprites_[0][0]);
   for (const PoisonCloud& cloud : world.poison_clouds()) {
-    // 剩余寿命越短越淡（向场地底色混合）；红方黄绿、蓝方青绿
-    const double life_ratio =
-        std::clamp(cloud.time_left / kPoison.cloud_lifetime, 0.0, 1.0);
-    const COLORREF base =
-        cloud.owner == Team::kRed ? kColorGasRed : kColorGasBlue;
-    const COLORREF fill_color =
-        MixColor(kColorArena, base, 0.28 + 0.40 * life_ratio);
-    const COLORREF edge_color =
-        MixColor(kColorArena, base, 0.45 + 0.45 * life_ratio);
+    // 前 0.25 s 淡入、最后 1.2 s 淡出；贴图自带噪声纹理，叠加出烟团感
+    const double age = kPoison.cloud_lifetime - cloud.time_left;
+    const double fade = std::clamp(age / 0.25, 0.0, 1.0) *
+                        std::clamp(cloud.time_left / 1.2, 0.0, 1.0);
+    const int alpha = static_cast<int>(std::lround(255.0 * 0.62 * fade));
+    if (alpha <= 0) continue;
+
+    // 按毒气云位置固定挑一张纹理变体（云不动，同一团不会闪变）
+    const int variant = static_cast<int>(
+        Hash2D(static_cast<int>(std::lround(cloud.pos.x * 0.37)),
+               static_cast<int>(std::lround(cloud.pos.y * 0.53)), 5u) %
+        kGasVariantCount);
+    const int owner = cloud.owner == Team::kRed ? 0 : 1;
+    SelectObject(gas_dc_, gas_sprites_[owner][variant]);
 
     const int cx = ToScreenX(cloud.pos.x);
     const int cy = ToScreenY(cloud.pos.y);
     const int r = ScaleLength(cloud.radius);
-    const HBRUSH brush = CreateSolidBrush(fill_color);
-    const HPEN pen = CreatePen(PS_SOLID, 2, edge_color);
-    const HGDIOBJ old_brush = SelectObject(mem_dc_, brush);
-    const HGDIOBJ old_pen = SelectObject(mem_dc_, pen);
-    Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
-    SelectObject(mem_dc_, old_brush);
-    SelectObject(mem_dc_, old_pen);
-    DeleteObject(brush);
-    DeleteObject(pen);
+    BLENDFUNCTION blend{};
+    blend.BlendOp = AC_SRC_OVER;
+    blend.SourceConstantAlpha = static_cast<BYTE>(alpha);
+    blend.AlphaFormat = AC_SRC_ALPHA;
+    AlphaBlend(mem_dc_, cx - r, cy - r, r * 2, r * 2, gas_dc_, 0, 0,
+               kGasSpriteSize, kGasSpriteSize, blend);
   }
+  SelectObject(gas_dc_, old_bmp);
 }
 
 void Win32Renderer::DrawEffects(const World& world) {

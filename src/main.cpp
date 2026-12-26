@@ -97,12 +97,15 @@ void LogLine(const std::string& text) {
   }
 }
 
-const char* ResultText(MatchState state) {
-  switch (state) {
+// 日志里的对局结果文字（按实际球种命名，如「蓝·毒气 获胜」）
+std::string ResultText(const ball_fight::World& world) {
+  switch (world.state()) {
     case MatchState::kRedWin:
-      return "红·狙击 获胜";
+      return std::string("红·") + AttackKindName(world.red().attack) +
+             " 获胜";
     case MatchState::kBlueWin:
-      return "蓝·散射 获胜";
+      return std::string("蓝·") + AttackKindName(world.blue().attack) +
+             " 获胜";
     case MatchState::kDraw:
       return "平局";
     case MatchState::kOngoing:
@@ -223,7 +226,8 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
       result_logged = true;
       char line[160];
       std::snprintf(line, sizeof(line), "对局结束: %s，用时 %.1f s，seed=%llu",
-                    ResultText(state), game.world().elapsed_time(),
+                    ResultText(game.world()).c_str(),
+                    game.world().elapsed_time(),
                     static_cast<unsigned long long>(game.seed()));
       LogLine(line);
     }
