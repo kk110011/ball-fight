@@ -52,6 +52,8 @@ constexpr COLORREF kColorRed = RGB(235, 70, 70);
 constexpr COLORREF kColorBlue = RGB(70, 130, 240);
 constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
 constexpr COLORREF kColorBlueBullet = RGB(120, 210, 255);
+constexpr COLORREF kColorGasRed = RGB(140, 210, 70);   // 红方毒气（黄绿）
+constexpr COLORREF kColorGasBlue = RGB(60, 200, 150);  // 蓝方毒气（青绿）
 
 // 颜色线性混合：t=0 → a，t=1 → b。
 COLORREF MixColor(COLORREF a, COLORREF b, double t) {
@@ -98,6 +100,7 @@ class Win32Renderer final : public Renderer {
   void OnKeyDown(WPARAM key);
   void DrawBall(const Ball& ball, HBRUSH base_brush, COLORREF base_color,
                 double time);
+  void DrawPoisonClouds(const World& world);
   void DrawEffects(const World& world);
   void DrawHpBar(int x, int y, int width, int height, double ratio,
                  HBRUSH fill_brush);
@@ -316,6 +319,9 @@ void Win32Renderer::Draw(const World& world) {
   SelectObject(mem_dc_, old_pen);
   SelectObject(mem_dc_, old_brush);
 
+  // 毒气云画在地面层（子弹、球之下）
+  DrawPoisonClouds(world);
+
   // 子弹（画在球的下层）
   const HGDIOBJ old_pen2 = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
   for (const Projectile& p : world.projectiles()) {
@@ -411,6 +417,33 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   TextOutW(mem_dc_, cx - text_size.cx / 2, cy - text_size.cy / 2, text,
            text_len);
   SelectObject(mem_dc_, old_font);
+}
+
+void Win32Renderer::DrawPoisonClouds(const World& world) {
+  for (const PoisonCloud& cloud : world.poison_clouds()) {
+    // 剩余寿命越短越淡（向场地底色混合）；红方黄绿、蓝方青绿
+    const double life_ratio =
+        std::clamp(cloud.time_left / kPoison.cloud_lifetime, 0.0, 1.0);
+    const COLORREF base =
+        cloud.owner == Team::kRed ? kColorGasRed : kColorGasBlue;
+    const COLORREF fill_color =
+        MixColor(kColorArena, base, 0.28 + 0.40 * life_ratio);
+    const COLORREF edge_color =
+        MixColor(kColorArena, base, 0.45 + 0.45 * life_ratio);
+
+    const int cx = ToScreenX(cloud.pos.x);
+    const int cy = ToScreenY(cloud.pos.y);
+    const int r = ScaleLength(cloud.radius);
+    const HBRUSH brush = CreateSolidBrush(fill_color);
+    const HPEN pen = CreatePen(PS_SOLID, 2, edge_color);
+    const HGDIOBJ old_brush = SelectObject(mem_dc_, brush);
+    const HGDIOBJ old_pen = SelectObject(mem_dc_, pen);
+    Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
+    SelectObject(mem_dc_, old_brush);
+    SelectObject(mem_dc_, old_pen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+  }
 }
 
 void Win32Renderer::DrawEffects(const World& world) {

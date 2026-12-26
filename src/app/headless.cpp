@@ -130,6 +130,9 @@ int RunHeadless(const HeadlessOptions& options) {
     if (kind == AttackKind::kSpike) {
       std::printf("%s·%s 触伤: 共 %lld 次（平均每局 %.1f 次）\n", who,
                   AttackKindName(kind), hits, hits / games);
+    } else if (kind == AttackKind::kPoison) {
+      std::printf("%s·%s 中毒: 共 %lld 次（平均每局 %.1f 次）\n", who,
+                  AttackKindName(kind), hits, hits / games);
     } else {
       std::printf("%s·%s 命中率: %5.1f%%（%lld 命中 / %lld 发射）\n", who,
                   AttackKindName(kind), HitRate(hits, shots), hits, shots);

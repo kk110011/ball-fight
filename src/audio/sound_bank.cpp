@@ -82,6 +82,14 @@ Pcm MakeSpikeHit() {  // 地刺触伤：低沉的金属「铛」+ 噪声
   return ToPcm(w);
 }
 
+Pcm MakePoisonHit() {  // 毒气中毒：低闷的「嘶——」+ 气泡音
+  Wave w(static_cast<std::size_t>(0.20 * kAudioSampleRate), 0.0);
+  AddTone(&w, 0.0, 0.18, 230.0, 140.0, 0.05, 0.42);
+  AddTone(&w, 0.02, 0.12, 520.0, 360.0, 0.04, 0.16);
+  AddNoise(&w, 0.0, 0.14, 0.055, 0.22, 0x2468u);
+  return ToPcm(w);
+}
+
 Pcm MakeWinJingle() {  // 胜利：上行 C5-E5-G5-C6 琶音
   Wave w(static_cast<std::size_t>(0.72 * kAudioSampleRate), 0.0);
   AddTone(&w, 0.00, 0.14, 523.25, 523.25, 0.25, 0.36);
@@ -105,6 +113,7 @@ SoundBank MakeSoundBank() {
   bank.hit_sniper = MakeSniperHit();
   bank.hit_shotgun = MakeShotgunHit();
   bank.hit_spike = MakeSpikeHit();
+  bank.hit_poison = MakePoisonHit();
   bank.win = MakeWinJingle();
   bank.draw = MakeDrawJingle();
   return bank;
@@ -118,6 +127,8 @@ const Pcm& HitSample(const SoundBank& bank, AttackKind attacker) {
       return bank.hit_shotgun;
     case AttackKind::kSpike:
       return bank.hit_spike;
+    case AttackKind::kPoison:
+      return bank.hit_poison;
   }
   return bank.hit_sniper;
 }

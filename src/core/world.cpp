@@ -23,6 +23,8 @@ double BaseInterval(AttackKind kind) {
       return kShotgun.interval;
     case AttackKind::kSpike:
       return kSpike.cooldown;
+    case AttackKind::kPoison:
+      return kPoison.drop_interval;
   }
   return 0.0;
 }
@@ -45,6 +47,8 @@ const char* AttackKindName(AttackKind kind) {
       return "散射";
     case AttackKind::kSpike:
       return "地刺";
+    case AttackKind::kPoison:
+      return "毒气";
   }
   return "?";
 }
@@ -57,6 +61,8 @@ const wchar_t* AttackKindWideName(AttackKind kind) {
       return L"散射";
     case AttackKind::kSpike:
       return L"地刺";
+    case AttackKind::kPoison:
+      return L"毒气";
   }
   return L"?";
 }
@@ -68,6 +74,8 @@ bool ParseAttackKind(const char* text, AttackKind* out) {
     *out = AttackKind::kShotgun;
   } else if (std::strcmp(text, "spike") == 0) {
     *out = AttackKind::kSpike;
+  } else if (std::strcmp(text, "poison") == 0) {
+    *out = AttackKind::kPoison;
   } else {
     return false;
   }
@@ -112,15 +120,18 @@ void World::SpawnBalls() {
 }
 
 void World::InitMotion(Ball& ball) {
-  // #3 初始方向、#4 初始速度（地刺球按 speed_multiplier 加速）
+  // #3 初始方向、#4 初始速度（地刺 / 毒气球按 speed_multiplier 变速）
   const double speed_factor =
-      ball.attack == AttackKind::kSpike ? kSpike.speed_multiplier : 1.0;
+      ball.attack == AttackKind::kSpike    ? kSpike.speed_multiplier
+      : ball.attack == AttackKind::kPoison ? kPoison.speed_multiplier
+                                           : 1.0;
   ball.vel = FromAngle(rng_.Angle()) *
              (kBallBaseSpeed * speed_factor *
               rng_.Uniform(1.0 - kBallSpeedJitter, 1.0 + kBallSpeedJitter));
   ball.radius = kBallRadius;
   ball.hp = kBallHp;
   ball.hit_flash = 0.0;
+  ball.poison_meter = 0.0;
   if (ball.attack == AttackKind::kSpike) {
     ball.attack_cooldown = 0.0;  // 地刺球无首发冷却，接触即可能触伤
   } else {
@@ -141,6 +152,7 @@ void World::Step() {
 
   UpdateAttack(red_, blue_, dt);
   UpdateAttack(blue_, red_, dt);
+  UpdatePoisonClouds(dt);
 
   MoveProjectiles(dt);
   ResolveProjectileHits();
@@ -229,18 +241,20 @@ void World::UpdateAttack(Ball& shooter, const Ball& target, double dt) {
 
   if (shooter.attack == AttackKind::kSniper) {
     FireSniper(shooter, target);
-  } else {
+  } else if (shooter.attack == AttackKind::kShotgun) {
     FireShotgun(shooter, target);
+  } else {
+    DropPoisonCloud(shooter);  // 毒气球：不发射子弹，在当前位置留一团毒气
   }
 
-  // #5 随机项：下一次攻击的间隔带随机抖动
+  // #5 随机项：下一次攻击（或下一次留毒气）的间隔带随机抖动
   shooter.attack_cooldown =
       BaseInterval(shooter.attack) *
       rng_.Uniform(1.0 - kAttackIntervalJitter, 1.0 + kAttackIntervalJitter);
 }
 
 // 狙击（kSniper）的攻击：朝目标方向发射 1 发高速子弹
-// （带 ±spread_deg 随机矄准偏差，命中判定时可能被闪避）。
+// （带 ±spread_deg 随机瞄准偏差，命中判定时可能被闪避）。
 void World::FireSniper(const Ball& shooter, const Ball& target) {
   const double base_angle = std::atan2(target.pos.y - shooter.pos.y,
                                        target.pos.x - shooter.pos.x);
@@ -294,6 +308,56 @@ void World::FireShotgun(const Ball& shooter, const Ball& target) {
   } else {
     blue_shots_ += count;
   }
+}
+
+// 毒气（kPoison）的「攻击」：在当前位置留下一团毒气云（不发射子弹）。
+// 何时调由 UpdateAttack 的冷却控制（间隔 = drop_interval × 抖动）。
+void World::DropPoisonCloud(const Ball& owner) {
+  PoisonCloud cloud;
+  cloud.owner = owner.team;
+  cloud.pos = owner.pos;
+  cloud.radius = kPoison.cloud_radius;
+  cloud.time_left = kPoison.cloud_lifetime;
+  poison_clouds_.push_back(cloud);
+}
+
+// 毒气云：寿命衰减 + 对身处其中的敌人累加中毒伤害。
+// 中毒量按「在毒气里的时间」累加（与球速无关，快球不会多掉血），
+// 每累计满 tick_interval 秒结算一次 damage；多团毒气重叠不叠加伤害；
+// 离开毒气后累积量保留（下次再进接着累计）。
+void World::UpdatePoisonClouds(double dt) {
+  for (PoisonCloud& cloud : poison_clouds_) cloud.time_left -= dt;
+  std::erase_if(poison_clouds_, [](const PoisonCloud& cloud) {
+    return cloud.time_left <= 0.0;
+  });
+
+  // 对 victim 结算 gas_owner 的毒气：球心在任一对方毒气团内才累计
+  const auto poison_tick = [this, dt](Ball& victim, Team gas_owner) {
+    bool in_gas = false;
+    for (const PoisonCloud& cloud : poison_clouds_) {
+      if (cloud.owner == gas_owner &&
+          Length(victim.pos - cloud.pos) <= cloud.radius) {
+        in_gas = true;
+        break;
+      }
+    }
+    if (!in_gas) return;
+
+    victim.poison_meter += dt;
+    if (victim.poison_meter + 1e-9 < kPoison.tick_interval) return;
+    victim.poison_meter -= kPoison.tick_interval;
+
+    victim.hp -= kPoison.damage;
+    victim.hit_flash = 1.0;
+    if (gas_owner == Team::kRed) {
+      ++red_hits_;
+    } else {
+      ++blue_hits_;
+    }
+    SpawnHitEffects(gas_owner, victim.pos, victim, kPoison.damage);
+  };
+  poison_tick(blue_, Team::kRed);  // 红方的毒气伤蓝球
+  poison_tick(red_, Team::kBlue);  // 蓝方的毒气伤红球
 }
 
 void World::MoveProjectiles(double dt) {
