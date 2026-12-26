@@ -1,0 +1,454 @@
+#include "render/renderer.h"
+
+// Windows 头文件的固定前置（见 docs/HANDOFF.md 复现注意）
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cwchar>
+#include <memory>
+#include <string>
+
+#include "core/config.h"
+#include "core/world.h"
+
+namespace ball_fight {
+namespace {
+
+constexpr wchar_t kClassName[] = L"BallFightWindow";
+constexpr wchar_t kWindowTitle[] = L"Ball Fight · 电子斗蛐蛐";
+
+// —— 布局（像素）：客户区固定大小，场地等比映射（见 DESIGN §2.1）——
+constexpr int kClientWidth = 820;
+constexpr int kClientHeight = 890;
+constexpr int kArenaLeft = 10;
+constexpr int kArenaTop = 80;
+constexpr int kArenaPixel = 800;
+constexpr double kScale = static_cast<double>(kArenaPixel) / kArenaSize;
+
+// —— HUD 布局 ——
+constexpr int kHudMargin = 14;
+constexpr int kHpBarWidth = 300;
+constexpr int kHpBarHeight = 16;
+constexpr int kHpBarTop = 38;
+
+// —— 配色 ——
+constexpr COLORREF kColorBackground = RGB(20, 20, 26);
+constexpr COLORREF kColorArena = RGB(30, 30, 40);
+constexpr COLORREF kColorArenaBorder = RGB(130, 130, 150);
+constexpr COLORREF kColorOverlay = RGB(14, 14, 18);
+constexpr COLORREF kColorHpBack = RGB(55, 55, 65);
+constexpr COLORREF kColorText = RGB(230, 230, 235);
+constexpr COLORREF kColorTextDim = RGB(150, 150, 165);
+constexpr COLORREF kColorRed = RGB(235, 70, 70);
+constexpr COLORREF kColorBlue = RGB(70, 130, 240);
+constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
+constexpr COLORREF kColorBlueBullet = RGB(120, 210, 255);
+
+// 颜色线性混合：t=0 → a，t=1 → b。
+COLORREF MixColor(COLORREF a, COLORREF b, double t) {
+  t = std::clamp(t, 0.0, 1.0);
+  const auto mix = [t](int ca, int cb) {
+    return static_cast<int>(std::lround(ca + (cb - ca) * t));
+  };
+  return RGB(mix(GetRValue(a), GetRValue(b)),
+             mix(GetGValue(a), GetGValue(b)),
+             mix(GetBValue(a), GetBValue(b)));
+}
+
+int ToScreenX(double arena_x) {
+  return kArenaLeft + static_cast<int>(std::lround(arena_x * kScale));
+}
+
+int ToScreenY(double arena_y) {
+  return kArenaTop + static_cast<int>(std::lround(arena_y * kScale));
+}
+
+int ScaleLength(double length) {
+  return static_cast<int>(std::lround(length * kScale));
+}
+
+// Win32 GDI 双缓冲渲染器：所有绘制先进内存位图，再一次性 BitBlt 到窗口。
+class Win32Renderer final : public Renderer {
+ public:
+  Win32Renderer() = default;
+  ~Win32Renderer() override;
+
+  bool Init();
+
+  // Renderer
+  bool PumpMessages() override;
+  bool TakeRestartRequest() override;
+  void Draw(const World& world) override;
+
+ private:
+  static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
+                                  LPARAM lparam);
+
+  void OnKeyDown(WPARAM key);
+  void DrawBall(const Ball& ball, HBRUSH base_brush, COLORREF base_color);
+  void DrawHpBar(int x, int y, int width, int height, double ratio,
+                 HBRUSH fill_brush);
+  void DrawHud(const World& world);
+  void DrawEndOverlay(const World& world);
+  void DrawTextLine(int x, int y, COLORREF color, const wchar_t* text);
+  int TextWidth(const wchar_t* text) const;
+  void DrawCenteredText(int y, COLORREF color, const wchar_t* text);
+  void Present();
+
+  HWND hwnd_ = nullptr;
+  HDC mem_dc_ = nullptr;
+  HBITMAP back_bmp_ = nullptr;
+  HBITMAP old_bmp_ = nullptr;
+  bool running_ = true;
+  bool restart_requested_ = false;
+
+  HFONT font_small_ = nullptr;
+  HFONT font_big_ = nullptr;
+  HBRUSH brush_background_ = nullptr;
+  HBRUSH brush_arena_ = nullptr;
+  HBRUSH brush_overlay_ = nullptr;
+  HBRUSH brush_hp_back_ = nullptr;
+  HBRUSH brush_red_ = nullptr;
+  HBRUSH brush_blue_ = nullptr;
+  HBRUSH brush_red_bullet_ = nullptr;
+  HBRUSH brush_blue_bullet_ = nullptr;
+  HPEN pen_border_ = nullptr;
+};
+
+Win32Renderer::~Win32Renderer() {
+  // 先销毁窗口（可能触发 WM_PAINT 访问 mem_dc_），再释放 GDI 资源
+  if (hwnd_) DestroyWindow(hwnd_);
+
+  if (mem_dc_ && old_bmp_) SelectObject(mem_dc_, old_bmp_);
+  if (back_bmp_) DeleteObject(back_bmp_);
+  if (mem_dc_) DeleteDC(mem_dc_);
+
+  for (HGDIOBJ obj : {static_cast<HGDIOBJ>(font_small_),
+                      static_cast<HGDIOBJ>(font_big_),
+                      static_cast<HGDIOBJ>(brush_background_),
+                      static_cast<HGDIOBJ>(brush_arena_),
+                      static_cast<HGDIOBJ>(brush_overlay_),
+                      static_cast<HGDIOBJ>(brush_hp_back_),
+                      static_cast<HGDIOBJ>(brush_red_),
+                      static_cast<HGDIOBJ>(brush_blue_),
+                      static_cast<HGDIOBJ>(brush_red_bullet_),
+                      static_cast<HGDIOBJ>(brush_blue_bullet_),
+                      static_cast<HGDIOBJ>(pen_border_)}) {
+    if (obj) DeleteObject(obj);
+  }
+}
+
+bool Win32Renderer::Init() {
+  HINSTANCE instance = GetModuleHandleW(nullptr);
+
+  WNDCLASSW wc{};
+  wc.style = CS_HREDRAW | CS_VREDRAW;
+  wc.lpfnWndProc = &Win32Renderer::WndProc;
+  wc.hInstance = instance;
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.lpszClassName = kClassName;
+  RegisterClassW(&wc);  // 重复注册会失败，忽略即可
+
+  const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  RECT rc{0, 0, kClientWidth, kClientHeight};
+  AdjustWindowRect(&rc, style, FALSE);
+  hwnd_ = CreateWindowExW(0, kClassName, kWindowTitle, style, CW_USEDEFAULT,
+                          CW_USEDEFAULT, rc.right - rc.left,
+                          rc.bottom - rc.top, nullptr, nullptr, instance, this);
+  if (!hwnd_) return false;
+
+  ShowWindow(hwnd_, SW_SHOW);
+  UpdateWindow(hwnd_);
+
+  // 后台缓冲：内存 DC + 位图
+  HDC screen_dc = GetDC(hwnd_);
+  mem_dc_ = CreateCompatibleDC(screen_dc);
+  back_bmp_ = CreateCompatibleBitmap(screen_dc, kClientWidth, kClientHeight);
+  ReleaseDC(hwnd_, screen_dc);
+  if (!mem_dc_ || !back_bmp_) return false;
+  old_bmp_ = static_cast<HBITMAP>(SelectObject(mem_dc_, back_bmp_));
+
+  brush_background_ = CreateSolidBrush(kColorBackground);
+  brush_arena_ = CreateSolidBrush(kColorArena);
+  brush_overlay_ = CreateSolidBrush(kColorOverlay);
+  brush_hp_back_ = CreateSolidBrush(kColorHpBack);
+  brush_red_ = CreateSolidBrush(kColorRed);
+  brush_blue_ = CreateSolidBrush(kColorBlue);
+  brush_red_bullet_ = CreateSolidBrush(kColorRedBullet);
+  brush_blue_bullet_ = CreateSolidBrush(kColorBlueBullet);
+  pen_border_ = CreatePen(PS_SOLID, 3, kColorArenaBorder);
+
+  font_small_ = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                            DEFAULT_PITCH | FF_DONTCARE,
+                            L"Microsoft YaHei UI");
+  font_big_ = CreateFontW(-56, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                          CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                          DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+  return true;
+}
+
+LRESULT CALLBACK Win32Renderer::WndProc(HWND hwnd, UINT message,
+                                        WPARAM wparam, LPARAM lparam) {
+  if (message == WM_NCCREATE) {
+    // CreateWindowExW 期间就带上 this 指针，后续消息才能找到实例
+    const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                      reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    return TRUE;
+  }
+
+  auto* self = reinterpret_cast<Win32Renderer*>(
+      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+
+  switch (message) {
+    case WM_PAINT: {
+      PAINTSTRUCT paint;
+      HDC dc = BeginPaint(hwnd, &paint);
+      if (self && self->mem_dc_) {
+        BitBlt(dc, 0, 0, kClientWidth, kClientHeight, self->mem_dc_, 0, 0,
+               SRCCOPY);
+      }
+      EndPaint(hwnd, &paint);
+      return 0;
+    }
+    case WM_KEYDOWN:
+      if (self) self->OnKeyDown(wparam);
+      return 0;
+    case WM_CLOSE:
+      DestroyWindow(hwnd);
+      return 0;
+    case WM_DESTROY:
+      if (self) self->running_ = false;
+      PostQuitMessage(0);
+      return 0;
+    default:
+      return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+}
+
+void Win32Renderer::OnKeyDown(WPARAM key) {
+  if (key == 'R') restart_requested_ = true;
+  if (key == VK_ESCAPE) running_ = false;
+}
+
+bool Win32Renderer::PumpMessages() {
+  MSG msg;
+  while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    if (msg.message == WM_QUIT) running_ = false;
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  return running_;
+}
+
+bool Win32Renderer::TakeRestartRequest() {
+  const bool requested = restart_requested_;
+  restart_requested_ = false;
+  return requested;
+}
+
+void Win32Renderer::Draw(const World& world) {
+  const RECT client{0, 0, kClientWidth, kClientHeight};
+  FillRect(mem_dc_, &client, brush_background_);
+
+  const RECT arena{kArenaLeft, kArenaTop, kArenaLeft + kArenaPixel,
+                   kArenaTop + kArenaPixel};
+  FillRect(mem_dc_, &arena, brush_arena_);
+
+  // 场地边框
+  const HGDIOBJ old_pen = SelectObject(mem_dc_, pen_border_);
+  const HGDIOBJ old_brush = SelectObject(mem_dc_, GetStockObject(NULL_BRUSH));
+  Rectangle(mem_dc_, arena.left, arena.top, arena.right, arena.bottom);
+  SelectObject(mem_dc_, old_pen);
+  SelectObject(mem_dc_, old_brush);
+
+  // 子弹（画在球的下层）
+  const HGDIOBJ old_pen2 = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+  for (const Projectile& p : world.projectiles()) {
+    const int r = std::max(2, ScaleLength(p.radius));
+    const int cx = ToScreenX(p.pos.x);
+    const int cy = ToScreenY(p.pos.y);
+    const HGDIOBJ old = SelectObject(
+        mem_dc_,
+        p.owner == Team::kRed ? brush_red_bullet_ : brush_blue_bullet_);
+    Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
+    SelectObject(mem_dc_, old);
+  }
+  SelectObject(mem_dc_, old_pen2);
+
+  DrawBall(world.red(), brush_red_, kColorRed);
+  DrawBall(world.blue(), brush_blue_, kColorBlue);
+
+  DrawHud(world);
+  if (world.state() != MatchState::kOngoing) {
+    DrawEndOverlay(world);
+  }
+
+  Present();
+}
+
+void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
+                             COLORREF base_color) {
+  // 受击闪白：用 hit_flash 把球色向白色混合
+  HBRUSH brush = base_brush;
+  bool temporary = false;
+  if (ball.hit_flash > 0.0) {
+    brush = CreateSolidBrush(MixColor(base_color, RGB(255, 255, 255),
+                                      ball.hit_flash * 0.85));
+    temporary = true;
+  }
+
+  const int cx = ToScreenX(ball.pos.x);
+  const int cy = ToScreenY(ball.pos.y);
+  const int r = ScaleLength(ball.radius);
+  const HGDIOBJ old_pen = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+  const HGDIOBJ old_brush = SelectObject(mem_dc_, brush);
+  Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
+  SelectObject(mem_dc_, old_brush);
+  SelectObject(mem_dc_, old_pen);
+
+  if (temporary) DeleteObject(brush);
+}
+
+void Win32Renderer::DrawHpBar(int x, int y, int width, int height,
+                              double ratio, HBRUSH fill_brush) {
+  const RECT back{x, y, x + width, y + height};
+  FillRect(mem_dc_, &back, brush_hp_back_);
+  ratio = std::clamp(ratio, 0.0, 1.0);
+  if (ratio > 0.0) {
+    const RECT fill{x, y, x + static_cast<int>(std::lround(width * ratio)),
+                    y + height};
+    FillRect(mem_dc_, &fill, fill_brush);
+  }
+}
+
+void Win32Renderer::DrawHud(const World& world) {
+  const HGDIOBJ old_font = SelectObject(mem_dc_, font_small_);
+  SetBkMode(mem_dc_, TRANSPARENT);
+
+  const Ball& red = world.red();
+  const Ball& blue = world.blue();
+  const double red_hp = std::max(0.0, red.hp);
+  const double blue_hp = std::max(0.0, blue.hp);
+
+  wchar_t text[64];
+
+  // —— 左：红方 ——
+  DrawTextLine(kHudMargin, 8, kColorRed, L"红 · 狙击");
+  std::swprintf(text, 64, L"HP %.0f / %.0f", red_hp, kBallHp);
+  DrawTextLine(kHudMargin + 110, 8, kColorText, text);
+  DrawHpBar(kHudMargin, kHpBarTop, kHpBarWidth, kHpBarHeight,
+            red_hp / kBallHp, brush_red_);
+
+  // —— 右：蓝方（右对齐）——
+  const wchar_t* blue_title = L"蓝 · 散射";
+  const int title_w = TextWidth(blue_title);
+  DrawTextLine(kClientWidth - kHudMargin - 110 - title_w, 8, kColorBlue,
+               blue_title);
+  std::swprintf(text, 64, L"HP %.0f / %.0f", blue_hp, kBallHp);
+  const int hp_w = TextWidth(text);
+  DrawTextLine(kClientWidth - kHudMargin - hp_w, 8, kColorText, text);
+  DrawHpBar(kClientWidth - kHudMargin - kHpBarWidth, kHpBarTop, kHpBarWidth,
+            kHpBarHeight, blue_hp / kBallHp, brush_blue_);
+
+  // —— 中：时间与 seed ——
+  std::swprintf(text, 64, L"%.1f / %.0f s", world.elapsed_time(),
+                kMaxMatchTime);
+  DrawCenteredText(8, kColorText, text);
+  std::swprintf(text, 64, L"seed %llu",
+                static_cast<unsigned long long>(world.seed()));
+  DrawCenteredText(30, kColorTextDim, text);
+
+  SelectObject(mem_dc_, old_font);
+}
+
+void Win32Renderer::DrawEndOverlay(const World& world) {
+  const RECT arena{kArenaLeft, kArenaTop, kArenaLeft + kArenaPixel,
+                   kArenaTop + kArenaPixel};
+  FillRect(mem_dc_, &arena, brush_overlay_);
+  SetBkMode(mem_dc_, TRANSPARENT);
+
+  const wchar_t* title = L"平局！";
+  COLORREF title_color = kColorText;
+  if (world.state() == MatchState::kRedWin) {
+    title = L"红球 获胜！";
+    title_color = kColorRed;
+  } else if (world.state() == MatchState::kBlueWin) {
+    title = L"蓝球 获胜！";
+    title_color = kColorBlue;
+  }
+
+  const HGDIOBJ old_font = SelectObject(mem_dc_, font_big_);
+  SetTextColor(mem_dc_, title_color);
+  RECT title_rect{arena.left, kArenaTop + 250, arena.right,
+                  kArenaTop + 380};
+  DrawTextW(mem_dc_, title, -1, &title_rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+  SelectObject(mem_dc_, font_small_);
+  SetTextColor(mem_dc_, kColorText);
+  RECT hint_rect{arena.left, kArenaTop + 420, arena.right,
+                 kArenaTop + 452};
+  DrawTextW(mem_dc_, L"按 R 重开（换新 seed） · 按 Esc 退出", -1, &hint_rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+  wchar_t text[64];
+  std::swprintf(text, 64, L"seed %llu",
+                static_cast<unsigned long long>(world.seed()));
+  SetTextColor(mem_dc_, kColorTextDim);
+  RECT seed_rect{arena.left, kArenaTop + 458, arena.right,
+                 kArenaTop + 488};
+  DrawTextW(mem_dc_, text, -1, &seed_rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+  SelectObject(mem_dc_, old_font);
+}
+
+void Win32Renderer::DrawTextLine(int x, int y, COLORREF color,
+                                 const wchar_t* text) {
+  SetTextColor(mem_dc_, color);
+  TextOutW(mem_dc_, x, y, text, static_cast<int>(std::wcslen(text)));
+}
+
+int Win32Renderer::TextWidth(const wchar_t* text) const {
+  SIZE size{};
+  GetTextExtentPoint32W(mem_dc_, text, static_cast<int>(std::wcslen(text)),
+                        &size);
+  return size.cx;
+}
+
+void Win32Renderer::DrawCenteredText(int y, COLORREF color,
+                                     const wchar_t* text) {
+  const int x = (kClientWidth - TextWidth(text)) / 2;
+  DrawTextLine(x, y, color, text);
+}
+
+void Win32Renderer::Present() {
+  HDC dc = GetDC(hwnd_);
+  if (dc) {
+    BitBlt(dc, 0, 0, kClientWidth, kClientHeight, mem_dc_, 0, 0, SRCCOPY);
+    ReleaseDC(hwnd_, dc);
+  }
+}
+
+}  // namespace
+
+std::unique_ptr<Renderer> CreateWin32Renderer() {
+  SetProcessDPIAware();  // 高分屏下保持清晰（失败也无妨）
+  auto renderer = std::make_unique<Win32Renderer>();
+  if (!renderer->Init()) return nullptr;
+  return renderer;
+}
+
+}  // namespace ball_fight

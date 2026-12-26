@@ -2,7 +2,7 @@
 
 两个各有独特攻击方式的球，在正方形场地里按物理规律运动、互相攻击，最后存活者获胜。
 
-## V1.0 玩法草案
+## V1.0 玩法（已可玩）
 
 - 场地 `1000 × 1000`：球匀速直线运动，撞墙镜面反弹，两球相撞完全弹性碰撞
 - 🔴 红球「狙击」：单发高速高伤子弹，瞄准带随机偏差，有概率被闪避
@@ -20,8 +20,32 @@
 
 ## 构建与运行
 
-（待阶段 1 搭建脚手架后补充）
+环境：Windows + MSVC（VS 2022 BuildTools）+ CMake ≥ 3.30，**零第三方依赖**（不需要 vcpkg）。
+
+```powershell
+cmake --preset msvc-x64            # 配置
+cmake --build --preset release     # 构建
+.\build\bin\Release\ball_fight.exe # 打开窗口对战
+```
+
+常用命令行：
+
+| 命令 | 作用 |
+|---|---|
+| `ball_fight.exe` | 打开窗口对战（随机 seed） |
+| `ball_fight.exe --seed N` | 指定 seed 开局（可复现） |
+| `ball_fight.exe --headless --games 1000 --seed 1` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
+| `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |
+
+窗口内操作：`R` 重开（换新 seed） / `Esc` 退出。
 
 ## 目录结构
 
-（待阶段 1 搭建脚手架后补充）
+```
+src/
+├── main.cpp              入口：命令行解析 + 窗口主循环 / 批跑分发
+├── core/                 纯模拟层（零平台依赖）：vec2 / rng / config / world
+├── app/                  控制层：game（固定步长累加器）/ headless（批跑统计）
+└── render/               renderer 抽象接口 + win32_renderer（GDI 双缓冲）
+docs/                     DESIGN.md（设计真相源）/ HANDOFF.md（会话交接）
+```

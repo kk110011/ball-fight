@@ -2,7 +2,7 @@
 
 > 本文档是项目的**设计真相源**。改机制 / 改参数前先改这里；
 > 代码与文档不一致时，以本文档为准并修正代码。
-> 当前状态：V1.0 草案（默认方案，部分待用户确认，见 `docs/HANDOFF.md`）。
+> 当前状态：V1.0 已实现，并通过 3000 局批跑校准（见 `docs/HANDOFF.md`）。
 
 ## 1. 项目目标与原则
 
@@ -40,16 +40,18 @@
 - **球-球碰撞**：等质量完全弹性碰撞（沿法线交换速度分量，见 §3.2）
 - 球本身不因碰撞掉血（V1.0）
 
-### 2.3 攻击方式（V1.0 两种，默认方案待确认）
+### 2.3 攻击方式（V1.0 已实现）
 
 | 球 | 名称 | 间隔 | 弹数 | 弹速 | 伤害/发 | 散布 | 闪避率 |
 |---|---|---|---|---|---|---|---|
-| 🔴 红 | 狙击 | 0.9 s × $U(0.85, 1.15)$ | 1 | 600 | 12 | ±8° 均匀 | 15% |
-| 🔵 蓝 | 散射 | 1.6 s × $U(0.85, 1.15)$ | 5 | 450 | 6 | 扇形 ±20°，每发再 ±3° | 0% |
+| 🔴 红 | 狙击 | 1.0 s × $U(0.85, 1.15)$ | 1 | 900 | 20 | ±6° 均匀 | 15% |
+| 🔵 蓝 | 散射 | 1.4 s × $U(0.85, 1.15)$ | 5 | 600 | 7 | 扇形 ±20°，每发再 ±3° | 0% |
 
 - 子弹：圆形，半径 6，直线运动；**撞墙即消失**；只伤害非发射者
-- 命中判定：碰撞后按闪避率掷骰，闪避则不造成伤害（界面/日志记 MISS）
+- 命中判定：碰撞后按闪避率掷骰，闪避则不造成伤害（不计入命中统计）
 - 平衡目标：批跑 1000 局，胜率 50% ± 5%（验证命令见 HANDOFF）
+- 校准结果（3000 局，种子段 1 / 100000 / 500000）：红胜率 49.5% / 53.2% / 52.5%，
+  平均时长约 22.7 s；命中率 红约 18% / 蓝约 15%
 
 ### 2.4 胜负与流程
 
@@ -82,7 +84,7 @@ $$\vec v_1' = \vec v_1 - [(\vec v_1 - \vec v_2)\cdot \vec n]\,\vec n,\qquad
 
 $$|\vec p_{\text{子弹}} - \vec p_{\text{球}}| < r_{\text{子弹}} + r_{\text{球}}$$
 
-子弹每步位移 $\le 600/120 = 5$ 单位，远小于球半径，无需连续碰撞检测。
+子弹每步位移 $\le 900/120 = 7.5$ 单位，远小于球半径，无需连续碰撞检测。
 
 ### 3.4 瞄准偏差
 
@@ -99,45 +101,52 @@ $$|\vec p_{\text{子弹}} - \vec p_{\text{球}}| < r_{\text{子弹}} + r_{\text{
 | 2 | 出生位置 | 各自半区内均匀随机 | 距墙 ≥ 60、两球间距 ≥ 150 | 开局 |
 | 3 | 初始方向 | 角度 $U(0, 2\pi)$ | — | 开局 |
 | 4 | 初始速度 | $350 \times U(0.9, 1.1)$ | — | 开局 |
-| 5 | 攻击间隔 | 基准 × $U(0.85, 1.15)$ | 每次攻击后重掷 | 攻击 |
+| 5 | 攻击间隔 | 基准 × $U(0.85, 1.15)$；首次冷却 × $U(0.5, 1.0)$ | 首次 / 每次攻击后各掷一次 | 攻击 |
 | 6 | 散射扇形 | 5 发等分 ±20° 后每发再 ±3° 抖动 | — | 发射 |
-| 7 | 瞄准偏差 | 角度 $U(-\sigma, +\sigma)$ | 狙击 σ=8° | 发射 |
+| 7 | 瞄准偏差 | 角度 $U(-\sigma, +\sigma)$ | 狙击 σ=6° | 发射 |
 | 8 | 闪避判定 | $\text{Bernoulli}(p)$，$r < p$ 判 MISS | 狙击 p=15% | 命中瞬间 |
 | 9 | 每局 seed | `random_device` 或 `--seed N` | — | 开局 |
 
-## 5. 参数表（对应 `core/config.h`，实施时以此为准）
+## 5. 参数表（以 `core/config.h` 为准）
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `kArenaSize` | 1000.0 | 场地边长（逻辑单位） |
-| `kFixedDt` | 1.0/120 | 物理步长（秒） |
+| `kFixedDt` | 1/120 | 物理步长（秒） |
 | `kMaxMatchTime` | 60.0 | 单局时限（秒） |
 | `kBallRadius` | 25.0 | 球半径 |
 | `kBallHp` | 100.0 | 球血量 |
-| `kBallSpeed` | 350.0 | 球基础速度 |
-| `kSpawnMargin` | 60.0 | 出生点距墙最小距离 |
+| `kBallBaseSpeed` | 350.0 | 球基础速度 |
+| `kBallSpeedJitter` | 0.10 | 初速抖动比例：× $U(0.9, 1.1)$ |
+| `kSpawnMargin` | 60.0 | 出生点（球心）距墙最小距离 |
 | `kSpawnMinGap` | 150.0 | 两球出生最小间距 |
 | `kBulletRadius` | 6.0 | 子弹半径 |
-| `kIntervalJitter` | 0.15 | 攻击间隔抖动比例 |
-| `kRedInterval` / `kRedDamage` / `kRedBulletSpeed` / `kRedSpreadDeg` / `kRedDodge` | 0.9 / 12 / 600 / 8° / 0.15 | 红球·狙击 |
-| `kBlueInterval` / `kBlueDamage` / `kBlueBulletSpeed` / `kBlueFanDeg` / `kBlueFanCount` / `kBlueJitterDeg` | 1.6 / 6 / 450 / 20° / 5 / 3° | 蓝球·散射 |
+| `kAttackIntervalJitter` | 0.15 | 攻击间隔抖动比例 |
+| `kInitialCooldownLo` | 0.5 | 首次冷却 = 间隔 × $U(0.5, 1.0)$ |
+| `kSniper`（struct） | interval 1.0 / damage 20 / bullet_speed 900 / spread_deg 6 / dodge_chance 0.15 | 红球·狙击 |
+| `kShotgun`（struct） | interval 1.4 / damage 7 / bullet_speed 600 / fan_deg 20 / fan_count 5 / jitter_deg 3 | 蓝球·散射 |
+
+> 调参流程：改 `config.h` → `cmake --build --preset release` →
+> `ball_fight.exe --headless --games 1000 --seed 1`，直到红球胜率落在 45%~55%。
+> ⚠️ 伤害有「击杀阈值效应」（20 伤 5 发击杀 vs 19 伤需 6 发，胜率跳变近 15 个百分点），
+> 微调优先动间隔 / 闪避率 / 弹速。
 
 ## 6. 架构
 
 ```
 src/
-├── main.cpp              入口：解析命令行（--seed / --headless / --games N）
+├── main.cpp              入口：命令行解析 + 窗口主循环 / 批跑分发
 ├── core/                 纯模拟层，零平台依赖（可无画面批跑）
-│   ├── vec2.h            二维向量（+ - * 点积 长度 归一化）
-│   ├── rng.h/.cpp        mt19937_64 封装：uniform(a,b)、angle()、chance(p)
+│   ├── vec2.h            二维向量（+ - * 点积 长度 FromAngle）
+│   ├── rng.h/.cpp        mt19937_64 封装：Uniform / Angle / Chance
 │   ├── config.h          §5 参数表
-│   └── world.h/.cpp      实体（Ball / Projectile）+ 攻击 + 战斗 + 胜负状态机
+│   └── world.h/.cpp      实体（Ball / Projectile）+ 物理 + 攻击 + 胜负状态机
 ├── app/
-│   ├── game.h/.cpp       主循环：累加器固定步长 + 输入 + 重开
-│   └── headless.cpp      批跑模式：N 局统计胜率 / 平均时长 / 自检
+│   ├── game.h/.cpp       控制层：真实时间 → 固定步长累加器推进 World
+│   └── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检
 └── render/
-    ├── renderer.h        渲染抽象接口（窗口大小、绘制圆/线/文字）
-    └── win32_renderer.h/.cpp  Win32 GDI 双缓冲窗口实现
+    ├── renderer.h        渲染抽象接口（PumpMessages / TakeRestartRequest / Draw）
+    └── win32_renderer.cpp  Win32 GDI 双缓冲窗口实现
 ```
 
 依赖方向：`app → core`、`app → render`、`render → core 的只读数据`；

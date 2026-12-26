@@ -5,32 +5,43 @@
 
 ## 当前状态（2026-12-27）
 
-- 版本：**V1.0 开发前**（阶段 0：仓库初始化）
-- 已完成：GitHub 仓库 + git 初始化、`.gitignore`、`README.md`、
-  `docs/DESIGN.md`、`docs/HANDOFF.md`
-- 待用户确认 3 个默认选项（见下），确认后进入阶段 1
-- 未开始：CMake 脚手架、核心模拟、headless 批跑、渲染、调参
-
-## 待确认事项（括号内为默认方案）
-
-1. 画面：**Win32 GDI 原生窗口**（默认）/ 控制台字符画
-2. 攻击组合：**红·狙击 vs 蓝·散射**（默认）/ 追踪弹、近战冲撞等其他组合
-3. 分工：**AI 直接实现，用户审查调参**（默认）/ 用户写代码、AI 仅指导
+- 版本：**V1.0 已完成**（核心模拟 + 批跑 + Win32 GDI 窗口渲染）
+- 已完成：
+  - CMake 预设脚手架（`msvc-x64` / `debug` / `release`，零第三方依赖）
+  - `src/core/`：Vec2、Rng、config、World（物理 / 两种攻击 / 胜负）
+  - `src/app/headless`：胜率 / 时长 / 命中率统计 + 出界 / 超时自检
+  - `src/render/win32_renderer`：双缓冲 + HUD（血条 / 时间 / seed）+ 结束画面 + R / Esc
+  - 参数校准：3000 局红胜率 49.5% / 53.2% / 52.5%（种子段 1 / 100000 / 500000）
+  - 已验证：同 seed 输出一致；窗口截图检查（HUD / 球 / 子弹 / 血条正常）
+- 已提交并推送到 GitHub（origin/main）
 
 ## 构建与运行
 
-（尚未建立，阶段 1 补充：CMake 预设 msvc-x64，不引 vcpkg）
+```powershell
+Set-Location 'd:\Projects\电子蛐蛐\Ball Fight'
+cmake --preset msvc-x64
+cmake --build --preset release
+.\build\bin\Release\ball_fight.exe            # 窗口对战（R 重开 / Esc 退出）
+```
 
 ## 验证命令
 
-（尚未建立，阶段 2 补充：`--headless --games 1000` 胜率统计 + 不变量自检）
+```powershell
+# 1000 局批跑：胜率应落在 45%~55%，自检必须通过
+.\build\bin\Release\ball_fight.exe --headless --games 1000 --seed 1
+# 可复现性：同一 seed 跑两次，输出应完全一致
+# 窗口冒烟：渲染 150 帧后自动退出，退出码应为 0
+.\build\bin\Release\ball_fight.exe --seed 7 --frames 150
+```
 
-## TODO
+## TODO / 下一步（V1.1 候选，按兴趣挑）
 
-- [ ] 阶段 1：脚手架（CMake 预设 + 目录结构 + 空窗口/hello）
-- [ ] 阶段 2：核心模拟 + headless 批跑（物理/攻击/随机/胜负 + 自检）
-- [ ] 阶段 3：实时画面（方框/球/子弹/血条/计时/seed/结束画面/R·Esc）
-- [ ] 阶段 4：调参打磨（胜率 50%±5%、受击反馈）+ 更新文档
+- [ ] 新攻击方式：追踪弹 / 回旋弹（撞墙反弹）/ 近战冲撞（新随机项要登记 DESIGN §4）
+- [ ] 参数外置（命令行覆盖或配置文件），改平衡不用重编译
+- [ ] 观感提升：子弹拖尾、命中特效、音效
+- [ ] 多球乱斗（> 2 球）与淘汰赛制
+- [ ] 录像回放（记录 seed + 帧号）
+- [ ] 用户自己加第 3 种球（按 DESIGN §7 练习）
 
 ## 决策记录
 
@@ -40,13 +51,23 @@
 | 2026-12-27 | `core/` 与 `render/` 分离 | 可无画面批跑、好测试、换渲染器不动逻辑 |
 | 2026-12-27 | 固定步长 1/120 s + 单一 RNG(seed) | 同 seed 完全可复现，便于调试与统计 |
 | 2026-12-27 | 文档驱动交接（DESIGN + HANDOFF） | 跨 session 可无缝续做 |
+| 2026-12-27 | 平衡参数：狙击 1.0s/20 伤/900 速/±6°/闪避 15%；散射 1.4s/7 伤/600 速/±20°×5 发 | 批跑调出 ≈50% 胜率（见 DESIGN §5） |
 
 ## 踩坑记录
 
-（暂无）
+1. `IDC_ARROW` 未定义 `UNICODE` 时展开成 `LPSTR`，`LoadCursorW` 编译报 C2664
+   → CMake 加 `target_compile_definitions(... PRIVATE UNICODE _UNICODE)`
+2. 超时判定 `elapsed_ >= kMaxMatchTime` 会因浮点累加恰好差一点没触发、
+   下一步又直接超时限 → 比较时留 epsilon（`elapsed_ + 1e-9`）
+3. 伤害有「击杀阈值效应」：20 伤 5 发杀 vs 19 伤 6 发杀，胜率 59.5% ↔ 45.0% 跳变；
+   微调平衡优先动间隔 / 闪避率 / 弹速，而不是伤害
+4. PowerShell 5.1 管道过滤 exe 的 UTF-8 中文输出会乱码（按 GBK 解码）→ 直接看完整输出
+5. run_in_terminal 跑 >20s 的长命令会先返回 "Command produced no output"，
+   命令其实还在后台跑 —— 此时**别在同一终端再发命令**，等它结束
 
 ## 复现注意
 
 - 随机性只能从 `core/rng` 取数，新增随机项要登记到 `DESIGN.md` §4
 - `windows.h` 前必须 `#define WIN32_LEAN_AND_MEAN` + `#define NOMINMAX`
 - 中文注释需编译期 `/utf-8`（MSVC）；窗口文字用宽字符 API
+- 改 `core/config.h` 后：同步 `DESIGN.md` §5 并重跑 1000 局批跑确认胜率
