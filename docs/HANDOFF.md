@@ -11,12 +11,12 @@
   - `src/core/`：Vec2、Rng、config、World（物理 / 两种攻击 / 胜负）
   - `src/app/headless`：胜率 / 时长 / 命中率统计 + 出界 / 超时自检
   - `src/render/win32_renderer`：双缓冲 + HUD（血条 / 时间 / seed）+ 结束画面 + R / Esc
-  - 观感：球半径 25→40、子弹半径 6→10；球内居中显示 HP 数字（font_ball_）
+  - 观感：球内居中显示 HP 数字（font_ball_）；球/子弹尺寸见下方「持久度」行
   - 命中特效：受击闪白 + 白描边、扩散圆环、8 粒飞溅火花、上浮伤害数字（`fx_rng_` 独立随机流）
   - 日志：`ball_fight.log`（开局/重开 seed、对局结果、录像路径）；画面上不再显示 seed
-  - 录像：`--record` → `recordings/match_<seed>.avi`（AVI MJPEG，60 fps，GDI+ 编 JPEG；
-    抓帧与编码分线程，对局结束补录 1.5 s 结束画面；中途退出也会补写索引保存）
-  - 地刺球 spike：撞到对手即触伤（60 伤 / 1.0 s 冷却 / 初速 ×1.4），普通球碰撞不掉血
+  - 录像：`--record` → `recordings/match_<seed>.mp4`（MP4 / H.264，60 fps，Media Foundation SinkWriter；
+    工作线程自行 BGRA→NV12 转换；主线程只拷贝像素入队；对局结束补录 1.5 s 结束画面；中途退出也会 Finalize 保存）
+  - 地刺球 spike：撞到对手即触伤（数值见下方「持久度」行），普通球碰撞不掉血
   - `--vs 红,蓝` 可选对战双方：sniper / shotgun / spike（默认 sniper,shotgun）
   - 音效：程序化合成 PCM + waveOut（winmm）；命中按攻击方球种（狙击叮 / 散射嗒 / 地刺铛），
     胜利琶音 / 平局两音；`M` 键静音（写日志）；初始化失败时静音运行
@@ -46,7 +46,7 @@ cmake --build --preset release
 # 可复现性：同一 seed 跑两次，输出应完全一致
 # 窗口冒烟：渲染 150 帧后自动退出，退出码应为 0
 .\build\bin\Release\ball_fight.exe --seed 7 --frames 150
-# 录像冒烟：跑 240 帧后退出，应生成 recordings/match_7.avi 并写入 ball_fight.log
+# 录像冒烟：跑 240 帧后退出，应生成 recordings/match_7.mp4 并写入 ball_fight.log
 .\build\bin\Release\ball_fight.exe --seed 7 --record --frames 240
 # 指定对战组合批跑（地刺球平衡）；不写 --vs 时为默认 sniper,shotgun
 .\build\bin\Release\ball_fight.exe --headless --games 1000 --seed 1 --vs spike,sniper
@@ -78,6 +78,7 @@ cmake --build --preset release
 | 2026-12-27 | 录像 30→60 fps；抓帧入队（主线程）与编码写盘（工作线程）分离 | 帧率更高且渲染不被编码拖慢（240 帧：3.76s→3.78s） |
 | 2026-12-27 | 对局更持久：HP 100→160；地刺 speed_multiplier 1.4→1.45 重校 | 平均 14.5→22.7 s；三组合仍 ≈50% |
 | 2026-12-27 | 用户要求血量统一 100：HP 160→100，等比例降伤——狙击 20→13、散射 7→5 且间隔 1.4→1.6、地刺 60→40；地刺倍率 1.45→1.44 重校 | 击杀阈值不变（8 发 / 20 发 / 3 次触伤），时长仍 ~22.6 s |
+| 2026-12-27 | 录像容器 AVI(MJPEG) → **MP4(H.264)**：Media Foundation SinkWriter + 自转 NV12 | 用户要 mp4；Win 自带编码器仍零依赖，体积约 1/5（24s≈6~7MB） |
 | 2026-12-27 | 音效：代码内合成 PCM + waveOut（无素材文件）；命中音色按攻击方球种区分；M 静音 | 零第三方依赖；用户需求（受击音效分角色 + 结束音效） |
 | 2026-12-27 | 结束标题改为球种名（「狙击球 获胜！」等），不再用红/蓝阵营 | 用户需求 |
 | 2026-12-27 | 观感：球半径 40→55、出生边距 60→80（球/场直径比 8%→11%）；命中率↑后重校：狙击 10、散射 4@1.63s、地刺 30、倍率 1.46 | 用户觉得棋盘太空；子弹半径试过 12 会使地刺对散射跌到 43.7% → 保持 10 |
@@ -103,6 +104,8 @@ cmake --build --preset release
    → 先在旁边用 `--preset debug` 产物做校准，关窗口后再构建 release
 10. `WIN32_LEAN_AND_MEAN` 下 `mmsystem.h` 不随 windows.h 自动包含 → 显式 `#include <mmsystem.h>`
     并链接 `winmm`；waveOut 声道用固定大小 vector（Init 时 resize，之后不扩容，保证 WAVEHDR 地址稳定）
+11. Media Foundation 录像：工作线程内 `CoInitializeEx` + `MFStartup/MFShutdown`；NV12 输入要求
+    偶数宽高；必须 `Finalize()` 才写 moov（不调用则播放器打不开）；链接 mfplat/mfreadwrite/mfuuid
 
 ## 复现注意
 

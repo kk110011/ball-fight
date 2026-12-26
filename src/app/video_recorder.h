@@ -1,15 +1,9 @@
 #pragma once
 
 #include <chrono>
-#include <condition_variable>
-#include <cstdint>
-#include <cstdio>
-#include <deque>
 #include <filesystem>
-#include <mutex>
+#include <memory>
 #include <string>
-#include <thread>
-#include <vector>
 
 #include "core/rng.h"
 
@@ -18,72 +12,44 @@ namespace ball_fight {
 class Renderer;
 class World;
 
-// 对局录像：把渲染帧编码成 JPEG（GDI+）并封装为 MJPEG AVI 文件。
-// 只写文件、不改动模拟；GDI+ 是 Windows 自带组件，无第三方依赖。
-// 主线程只负责把像素拷入队列，JPEG 编码与写盘在工作线程完成，避免拖慢渲染。
+// 对局录像：把渲染帧转成 NV12，经 Media Foundation（SinkWriter）
+// 编码为 H.264 并封装成 MP4 文件。Windows 自带组件，零第三方依赖。
+// 主线程只负责把像素拷入队列，编码与写盘在工作线程完成，避免拖慢渲染。
 class VideoRecorder {
  public:
   static constexpr int kFps = 60;  // 录像帧率（按对局时间定帧）
 
-  VideoRecorder() = default;
+  VideoRecorder();
   ~VideoRecorder();
   VideoRecorder(const VideoRecorder&) = delete;
   VideoRecorder& operator=(const VideoRecorder&) = delete;
 
-  bool active() const { return file_ != nullptr; }
-  int frame_count() const { return frame_count_; }
+  bool active() const;
+  int frame_count() const;
 
-  // 创建文件并写入 AVI 头。失败返回 false。
+  // 创建 MP4 文件并启动编码线程（path 以 .mp4 结尾）。失败返回 false。
   bool Start(const std::filesystem::path& path, int width, int height);
 
-  // 写入一帧：bgra 为 top-down 的 BGRA 像素，stride 为行字节数。
+  // 提交一帧：bgra 为 top-down 的 BGRA 像素，stride 为行字节数。
+  // 只做像素拷贝入队（很快）；队列满（极端卡顿）时返回 false 并丢弃。
   bool AddFrame(const void* bgra, int stride);
 
-  // 写索引、回填长度并关闭文件；可重复调用。
+  // 等待队列处理完、写完 MP4 尾部并关闭文件；可重复调用。
   void Finish();
 
  private:
-  struct IndexEntry {
-    std::uint32_t offset;  // 相对 'movi' 四字符码的偏移
-    std::uint32_t size;
-  };
-
-  void WorkerMain();  // 工作线程：JPEG 编码 + 写帧块
-  void WriteFrameChunk(const std::vector<std::uint8_t>& jpeg);
-
-  std::FILE* file_ = nullptr;
-  int width_ = 0;
-  int height_ = 0;
-
-  std::thread worker_;
-  std::mutex mutex_;
-  std::condition_variable cv_;
-  std::deque<std::vector<std::uint8_t>> queue_;
-  bool stop_ = false;
-
-  // 以下由工作线程写，Finish() join 之后才由主线程读
-  int frame_count_ = 0;
-  std::uint32_t max_frame_size_ = 0;
-  std::uint64_t total_frame_bytes_ = 0;
-  std::vector<IndexEntry> index_;
-
-  // 回填用：AVI 各长度字段在文件中的偏移
-  long riff_size_pos_ = 0;
-  long avih_max_bytes_pos_ = 0;
-  long avih_total_frames_pos_ = 0;
-  long avih_suggested_pos_ = 0;
-  long strh_length_pos_ = 0;
-  long strh_suggested_pos_ = 0;
-  long movi_size_pos_ = 0;
-  long movi_base_ = 0;
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+  int last_frame_count_ = 0;  // Finish 之后仍可查询总帧数
 };
 
 // 管理「随对局起止」的录像：开局录到对局结束，再补录 1.5 s 结束画面。
+// 渲染跟不上 60 fps 时用重复帧补齐时间轴，保证录像时长与对局时长一致。
 class MatchRecorder {
  public:
   MatchRecorder(Renderer* renderer, bool enabled);
 
-  // 新对局开始（含重开）：启用时创建 recordings/match_<seed>.avi。
+  // 新对局开始（含重开）：启用时创建 recordings/match_<seed>.mp4。
   // 返回录像文件路径；未启用或失败返回空串。
   std::string BeginMatch(Rng::Seed seed);
 

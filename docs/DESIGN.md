@@ -85,13 +85,17 @@
 
 ### 2.5 录像（`--record`）
 
-- 每局（含重开后的下一局）录制为 `recordings/match_<seed>.avi`
-- 容器：AVI（`MJPG`），每帧为 GDI+ 编码的 JPEG（质量 80，Windows 自带组件，零第三方依赖）
+- 每局（含重开后的下一局）录制为 `recordings/match_<seed>.mp4`
+- 容器 / 编码：**MP4（H.264）**，Media Foundation SinkWriter（Windows 自带编码器，零第三方依赖）；
+  码率上限 8 Mbps（实测简单画面约 2 Mbps，24 s 录像约 6~7 MB）
+- 输入帧：渲染器 DIB 后台缓冲（BGRA，top-down，820×890）→ 工作线程自行转 NV12（BT.601；宽高需偶数）
+  → SinkWriter 编码（不依赖系统颜色转换器）
 - 帧率 60 fps，按**对局时间**定帧（与渲染帧率解耦）；主线程只拷贝像素入队，
-  JPEG 编码与写盘在工作线程（渲染跟不上时用重复帧补齐时间轴）；
+  转换 / 编码 / 写盘在工作线程（渲染跟不上时用重复帧补齐时间轴）；
   对局结束后补录 1.5 s 结束画面再收尾
 - 帧源是渲染器的 DIB 后台缓冲（820×890，与窗口客户区一致，不含窗口边框）
-- 中途退出 / 重开时已录内容也会补写索引并保存；录像不改变模拟与随机流
+- 中途退出 / 重开时已录内容也会保存（Finalize 写 MP4 尾部）；录像不改变模拟与随机流
+- ⚠️ H.264 编码器缺失（极少数精简版系统）时录像启动失败，游戏仍可正常玩
 
 ### 2.6 音效（窗口模式）
 
@@ -198,7 +202,7 @@ src/
 ├── app/
 │   ├── game.h/.cpp       控制层：真实时间 → 固定步长累加器推进 World
 │   ├── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检
-│   └── video_recorder.h/.cpp  录像：VideoRecorder（MJPEG AVI 封装）+ MatchRecorder（随对局起止）
+│   └── video_recorder.h/.cpp  录像：VideoRecorder（Media Foundation H.264→MP4）+ MatchRecorder（随对局起止）
 ├── audio/
 │   └── sound_player.h/.cpp    音效：程序化合成 PCM + waveOut 播放（SoundPlayer）
 └── render/

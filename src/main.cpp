@@ -43,7 +43,7 @@ void PrintUsage() {
       "  ball_fight.exe                             打开窗口对战（随机 seed）\n"
       "  ball_fight.exe --seed N                    指定 seed 打开窗口\n"
       "  ball_fight.exe --vs 红,蓝                   指定对战双方：sniper / shotgun / spike（默认 sniper,shotgun）\n"
-      "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.avi\n"
+      "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.mp4（H.264）\n"
       "  ball_fight.exe --headless [--games N] [--seed S]\n"
       "                                             无画面批跑（默认 1000 局）\n"
       "  ball_fight.exe --frames N                  渲染 N 帧后自动退出（自测）\n"
