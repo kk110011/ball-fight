@@ -36,6 +36,7 @@ void ClampBallInsideArena(Ball& ball) {
 
 }  // namespace
 
+// 球的种类 → 画面 / 日志显示的中文名（新增球种时这里要同步加 case）
 const char* AttackKindName(AttackKind kind) {
   switch (kind) {
     case AttackKind::kSniper:
@@ -204,6 +205,8 @@ void World::ResolveBallCollision() {
   ClampBallInsideArena(blue_);
 }
 
+// 地刺（kSpike）的接触伤害：两球相撞时由 ResolveBallCollision 调用。
+// 自己是地刺且冷却已好才生效（每次 30 伤、冷却 1.0 s）；其他球直接返回。
 void World::TrySpikeDamage(Ball& spike, Ball& victim) {
   if (spike.attack != AttackKind::kSpike) return;
   if (spike.attack_cooldown > 0.0) return;  // 冷却中
@@ -236,6 +239,8 @@ void World::UpdateAttack(Ball& shooter, const Ball& target, double dt) {
       rng_.Uniform(1.0 - kAttackIntervalJitter, 1.0 + kAttackIntervalJitter);
 }
 
+// 狙击（kSniper）的攻击：朝目标方向发射 1 发高速子弹
+// （带 ±spread_deg 随机矄准偏差，命中判定时可能被闪避）。
 void World::FireSniper(const Ball& shooter, const Ball& target) {
   const double base_angle = std::atan2(target.pos.y - shooter.pos.y,
                                        target.pos.x - shooter.pos.x);
@@ -259,6 +264,8 @@ void World::FireSniper(const Ball& shooter, const Ball& target) {
   }
 }
 
+// 散射（kShotgun）的攻击：朝目标方向扇形发射 fan_count 发慢速子弹
+// （扇面等分 ±fan_deg，每发再叠加 ±jitter_deg 抖动；不设闪避）。
 void World::FireShotgun(const Ball& shooter, const Ball& target) {
   const double base_angle = std::atan2(target.pos.y - shooter.pos.y,
                                        target.pos.x - shooter.pos.x);

@@ -9,10 +9,25 @@
 namespace ball_fight {
 
 enum class Team { kRed, kBlue };
-enum class AttackKind { kSniper, kShotgun, kSpike };
+
+// ★ 球种一览：当前共 3 种（球的「种类」= 它的攻击方式）。
+// 新增球种要同步改 4 处：① 本枚举 ② config.h 加参数结构体
+// ③ world.cpp 加发射 / 伤害逻辑与名字映射 ④ docs/DESIGN.md §2.3 / §5 登记数值。
+enum class AttackKind {
+  // 狙击（--vs 写 sniper，画面显示「狙击」）：远程单发
+  // 每 1.0 s 朝目标射 1 发高速子弹：10 伤 / ±6° 矄准偏差 / 15% 概率被闪避
+  kSniper,
+  // 散射（--vs 写 shotgun，画面显示「散射」）：扇形 5 连发
+  // 每 1.63 s 射 5 发扇形子弹：每发 4 伤 / 弹速慢 / 不会闪避 / ±20° 扇面 + ±3° 抖动
+  kShotgun,
+  // 地刺（--vs 写 spike，画面显示「地刺」）：近战，不发射子弹
+  // 与对手相撞时用尖刺扎伤它：每次 30 伤（冷却 1.0 s），初速 ×1.46 更容易撞到人
+  kSpike,
+};
+
 enum class MatchState { kOngoing, kRedWin, kBlueWin, kDraw };
 
-// 球的种类（攻击方式）显示名与命令行键名
+// 球的种类显示名（画面用）与命令行键名（--vs 参数用）
 const char* AttackKindName(AttackKind kind);           // "狙击" / "散射" / "地刺"
 const wchar_t* AttackKindWideName(AttackKind kind);    // 宽字符版（窗口渲染用）
 bool ParseAttackKind(const char* text, AttackKind* out);  // sniper / shotgun / spike

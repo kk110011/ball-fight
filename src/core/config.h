@@ -1,6 +1,7 @@
 #pragma once
 
 // V1.0 全部可调参数（对应 docs/DESIGN.md §5 参数表）。
+// 球种一览见 world.h 的 AttackKind；下面三个结构体就是全部球种（共 3 种）的数值。
 // 改数值后跑 `--headless --games 1000` 看胜率是否仍接近 50%。
 
 namespace ball_fight {
@@ -23,7 +24,8 @@ inline constexpr double kBulletRadius = 10.0;
 inline constexpr double kAttackIntervalJitter = 0.15;  // 间隔 × U(0.85, 1.15)
 inline constexpr double kInitialCooldownLo = 0.5;      // 首次冷却 = 间隔 × U(0.5, 1.0)
 
-// —— 红球 · 狙击 ——
+// —— 球种 1/3 · 狙击 sniper（远程单发；默认红球）——
+// 每 interval 秒朝目标射 1 发高速子弹：命中扣 damage，但有 dodge_chance 概率被闪避
 struct SniperConfig {
   double interval = 1.0;        // 基础攻击间隔（秒）
   double damage = 10.0;         // 单发伤害
@@ -33,7 +35,8 @@ struct SniperConfig {
 };
 inline constexpr SniperConfig kSniper{};
 
-// —— 蓝球 · 散射 ——
+// —— 球种 2/3 · 散射 shotgun（扇形连发；默认蓝球）——
+// 每 interval 秒朝目标扇形射 fan_count 发子弹（单发伤害低、弹速慢、不会闪避）
 struct ShotgunConfig {
   double interval = 1.63;       // 基础攻击间隔（秒）
   double damage = 4.0;          // 每发伤害
@@ -44,7 +47,7 @@ struct ShotgunConfig {
 };
 inline constexpr ShotgunConfig kShotgun{};
 
-// —— 地刺球（近战：接触时用尖刺伤害对手）——
+// —— 球种 3/3 · 地刺 spike（近战：不射子弹，靠相撞的尖刺扎伤对手）——
 struct SpikeConfig {
   double contact_damage = 30.0;    // 尖刺接触一次的伤害
   double cooldown = 1.0;           // 两次触伤之间的冷却（秒）
