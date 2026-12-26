@@ -531,13 +531,16 @@ void Win32Renderer::DrawEndOverlay(const World& world) {
   FillRect(mem_dc_, &arena, brush_overlay_);
   SetBkMode(mem_dc_, TRANSPARENT);
 
-  const wchar_t* title = L"平局！";
+  // 结束标题按「球种」命名（如「狙击球 获胜！」），而不是红/蓝阵营
+  wchar_t title[64] = L"平局！";
   COLORREF title_color = kColorText;
   if (world.state() == MatchState::kRedWin) {
-    title = L"红球 获胜！";
+    std::swprintf(title, 64, L"%s球 获胜！",
+                  AttackKindWideName(world.red().attack));
     title_color = kColorRed;
   } else if (world.state() == MatchState::kBlueWin) {
-    title = L"蓝球 获胜！";
+    std::swprintf(title, 64, L"%s球 获胜！",
+                  AttackKindWideName(world.blue().attack));
     title_color = kColorBlue;
   }
 
