@@ -1,10 +1,14 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/rng.h"
@@ -16,9 +20,10 @@ class World;
 
 // 对局录像：把渲染帧编码成 JPEG（GDI+）并封装为 MJPEG AVI 文件。
 // 只写文件、不改动模拟；GDI+ 是 Windows 自带组件，无第三方依赖。
+// 主线程只负责把像素拷入队列，JPEG 编码与写盘在工作线程完成，避免拖慢渲染。
 class VideoRecorder {
  public:
-  static constexpr int kFps = 30;  // 录像帧率（按对局时间定帧）
+  static constexpr int kFps = 60;  // 录像帧率（按对局时间定帧）
 
   VideoRecorder() = default;
   ~VideoRecorder();
@@ -43,14 +48,20 @@ class VideoRecorder {
     std::uint32_t size;
   };
 
-  bool InitEncoder();
-  void ShutdownEncoder();
-  bool EncodeJpeg(const void* bgra, int stride,
-                  std::vector<std::uint8_t>* out);
+  void WorkerMain();  // 工作线程：JPEG 编码 + 写帧块
+  void WriteFrameChunk(const std::vector<std::uint8_t>& jpeg);
 
   std::FILE* file_ = nullptr;
   int width_ = 0;
   int height_ = 0;
+
+  std::thread worker_;
+  std::mutex mutex_;
+  std::condition_variable cv_;
+  std::deque<std::vector<std::uint8_t>> queue_;
+  bool stop_ = false;
+
+  // 以下由工作线程写，Finish() join 之后才由主线程读
   int frame_count_ = 0;
   std::uint32_t max_frame_size_ = 0;
   std::uint64_t total_frame_bytes_ = 0;
@@ -65,10 +76,6 @@ class VideoRecorder {
   long strh_suggested_pos_ = 0;
   long movi_size_pos_ = 0;
   long movi_base_ = 0;
-
-  bool gdiplus_ready_ = false;
-  unsigned long long gdiplus_token_ = 0;
-  std::uint8_t jpeg_clsid_[16] = {};
 };
 
 // 管理「随对局起止」的录像：开局录到对局结束，再补录 1.5 s 结束画面。

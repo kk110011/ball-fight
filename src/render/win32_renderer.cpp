@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <memory>
+#include <numbers>
 #include <string>
 
 #include "core/config.h"
@@ -94,7 +95,8 @@ class Win32Renderer final : public Renderer {
                                   LPARAM lparam);
 
   void OnKeyDown(WPARAM key);
-  void DrawBall(const Ball& ball, HBRUSH base_brush, COLORREF base_color);
+  void DrawBall(const Ball& ball, HBRUSH base_brush, COLORREF base_color,
+                double time);
   void DrawEffects(const World& world);
   void DrawHpBar(int x, int y, int width, int height, double ratio,
                  HBRUSH fill_brush);
@@ -319,8 +321,8 @@ void Win32Renderer::Draw(const World& world) {
   }
   SelectObject(mem_dc_, old_pen2);
 
-  DrawBall(world.red(), brush_red_, kColorRed);
-  DrawBall(world.blue(), brush_blue_, kColorBlue);
+  DrawBall(world.red(), brush_red_, kColorRed, world.elapsed_time());
+  DrawBall(world.blue(), brush_blue_, kColorBlue, world.elapsed_time());
 
   DrawEffects(world);  // 特效画在球之上，保证可见
 
@@ -333,7 +335,7 @@ void Win32Renderer::Draw(const World& world) {
 }
 
 void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
-                             COLORREF base_color) {
+                             COLORREF base_color, double time) {
   // 受击闪白：用 hit_flash 把球色向白色混合
   HBRUSH brush = base_brush;
   bool temporary = false;
@@ -346,6 +348,28 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   const int cx = ToScreenX(ball.pos.x);
   const int cy = ToScreenY(ball.pos.y);
   const int r = ScaleLength(ball.radius);
+
+  // 地刺球：12 根随对局时间旋转的尖刺（纯视觉，不参与碰撞判定）
+  if (ball.attack == AttackKind::kSpike) {
+    constexpr int kSpikeCount = 12;
+    constexpr double kTwoPi = 2.0 * std::numbers::pi;
+    const int inner = r - 2;
+    const int outer = r + ScaleLength(12.0);
+    const HPEN spike_pen =
+        CreatePen(PS_SOLID, 5, MixColor(base_color, RGB(255, 255, 255), 0.2));
+    const HGDIOBJ old_spike_pen = SelectObject(mem_dc_, spike_pen);
+    for (int i = 0; i < kSpikeCount; ++i) {
+      const double angle = time * 1.2 + kTwoPi * i / kSpikeCount;
+      const double dx = std::cos(angle);
+      const double dy = std::sin(angle);
+      MoveToEx(mem_dc_, cx + static_cast<int>(std::lround(dx * inner)),
+               cy + static_cast<int>(std::lround(dy * inner)), nullptr);
+      LineTo(mem_dc_, cx + static_cast<int>(std::lround(dx * outer)),
+             cy + static_cast<int>(std::lround(dy * outer)));
+    }
+    SelectObject(mem_dc_, old_spike_pen);
+    DeleteObject(spike_pen);
+  }
 
   // 受击时再加一圈亮白描边，命中反馈更明显
   HPEN flash_pen = nullptr;
@@ -462,14 +486,19 @@ void Win32Renderer::DrawHud(const World& world) {
   wchar_t text[64];
 
   // —— 左：红方 ——
-  DrawTextLine(kHudMargin, 8, kColorRed, L"红 · 狙击");
+  wchar_t red_title[48];
+  std::swprintf(red_title, 48, L"红 · %s",
+                AttackKindWideName(world.red().attack));
+  DrawTextLine(kHudMargin, 8, kColorRed, red_title);
   std::swprintf(text, 64, L"HP %.0f / %.0f", red_hp, kBallHp);
   DrawTextLine(kHudMargin + 110, 8, kColorText, text);
   DrawHpBar(kHudMargin, kHpBarTop, kHpBarWidth, kHpBarHeight,
             red_hp / kBallHp, brush_red_);
 
   // —— 右：蓝方（右对齐）——
-  const wchar_t* blue_title = L"蓝 · 散射";
+  wchar_t blue_title[48];
+  std::swprintf(blue_title, 48, L"蓝 · %s",
+                AttackKindWideName(world.blue().attack));
   const int title_w = TextWidth(blue_title);
   DrawTextLine(kClientWidth - kHudMargin - 110 - title_w, 8, kColorBlue,
                blue_title);

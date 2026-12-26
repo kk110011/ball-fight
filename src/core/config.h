@@ -44,4 +44,12 @@ struct ShotgunConfig {
 };
 inline constexpr ShotgunConfig kShotgun{};
 
+// —— 地刺球（近战：接触时用尖刺伤害对手）——
+struct SpikeConfig {
+  double contact_damage = 60.0;    // 尖刺接触一次的伤害
+  double cooldown = 1.0;           // 两次触伤之间的冷却（秒）
+  double speed_multiplier = 1.4;   // 初速倍率（撞得更勤，接触机会更多）
+};
+inline constexpr SpikeConfig kSpike{};
+
 }  // namespace ball_fight

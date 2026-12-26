@@ -58,7 +58,7 @@ int RunHeadless(const HeadlessOptions& options) {
   for (int game_index = 0; game_index < options.games; ++game_index) {
     const Rng::Seed seed =
         base_seed + static_cast<Rng::Seed>(game_index);
-    World world(seed);
+    World world(seed, options.red_kind, options.blue_kind);
 
     int steps = 0;
     while (world.state() == MatchState::kOngoing && steps < max_steps) {
@@ -109,10 +109,15 @@ int RunHeadless(const HeadlessOptions& options) {
 
   const double games = static_cast<double>(options.games);
   const auto pct = [games](int count) { return 100.0 * count / games; };
+  const char* red_name = AttackKindName(options.red_kind);
+  const char* blue_name = AttackKindName(options.blue_kind);
 
-  std::printf("\n=== 统计（%d 局）===\n", options.games);
-  std::printf("红·狙击 胜: %4d (%5.1f%%)\n", stats.red_wins, pct(stats.red_wins));
-  std::printf("蓝·散射 胜: %4d (%5.1f%%)\n", stats.blue_wins, pct(stats.blue_wins));
+  std::printf("\n=== 统计（%d 局：红·%s vs 蓝·%s）===\n", options.games,
+              red_name, blue_name);
+  std::printf("红·%s 胜: %4d (%5.1f%%)\n", red_name, stats.red_wins,
+              pct(stats.red_wins));
+  std::printf("蓝·%s 胜: %4d (%5.1f%%)\n", blue_name, stats.blue_wins,
+              pct(stats.blue_wins));
   std::printf("平局      : %4d (%5.1f%%)\n", stats.draws, pct(stats.draws));
   std::printf("其中超时结束: %d 局（%.1f%%）\n", stats.timeouts,
               pct(stats.timeouts));
@@ -120,19 +125,27 @@ int RunHeadless(const HeadlessOptions& options) {
               stats.total_duration / games, kMaxMatchTime);
   std::printf("平均剩余血量: 红 %.1f / 蓝 %.1f\n",
               stats.total_red_hp / games, stats.total_blue_hp / games);
-  std::printf("红·狙击 命中率: %5.1f%%（%lld 命中 / %lld 发射）\n",
-              HitRate(stats.red_hits, stats.red_shots), stats.red_hits,
-              stats.red_shots);
-  std::printf("蓝·散射 命中率: %5.1f%%（%lld 命中 / %lld 发射）\n",
-              HitRate(stats.blue_hits, stats.blue_shots), stats.blue_hits,
-              stats.blue_shots);
+  const auto print_attack_stats = [games](const char* who, AttackKind kind,
+                                          long long hits, long long shots) {
+    if (kind == AttackKind::kSpike) {
+      std::printf("%s·%s 触伤: 共 %lld 次（平均每局 %.1f 次）\n", who,
+                  AttackKindName(kind), hits, hits / games);
+    } else {
+      std::printf("%s·%s 命中率: %5.1f%%（%lld 命中 / %lld 发射）\n", who,
+                  AttackKindName(kind), HitRate(hits, shots), hits, shots);
+    }
+  };
+  print_attack_stats("红", options.red_kind, stats.red_hits, stats.red_shots);
+  print_attack_stats("蓝", options.blue_kind, stats.blue_hits,
+                     stats.blue_shots);
   std::printf("自检: 通过（球未出界，%d 局全部正常结束）\n", options.games);
 
   const double red_win_rate = static_cast<double>(stats.red_wins) / games;
   if (red_win_rate < kBalancedLo || red_win_rate > kBalancedHi) {
     std::printf(
-        "提示: 红球胜率 %.1f%% 超出 %.0f%%~%.0f%%，可调 core/config.h 后重跑批跑\n",
-        red_win_rate * 100.0, kBalancedLo * 100.0, kBalancedHi * 100.0);
+        "提示: 红·%s 胜率 %.1f%% 超出 %.0f%%~%.0f%%，可调 core/config.h 后重跑批跑\n",
+        red_name, red_win_rate * 100.0, kBalancedLo * 100.0,
+        kBalancedHi * 100.0);
   }
   return 0;
 }

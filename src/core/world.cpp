@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 #include "core/config.h"
@@ -15,7 +16,15 @@ constexpr double kDegToRad = std::numbers::pi / 180.0;
 constexpr Rng::Seed kFxSeedSalt = 0x9e3779b97f4a7c15ULL;
 
 double BaseInterval(AttackKind kind) {
-  return kind == AttackKind::kSniper ? kSniper.interval : kShotgun.interval;
+  switch (kind) {
+    case AttackKind::kSniper:
+      return kSniper.interval;
+    case AttackKind::kShotgun:
+      return kShotgun.interval;
+    case AttackKind::kSpike:
+      return kSpike.cooldown;
+  }
+  return 0.0;
 }
 
 void ClampBallInsideArena(Ball& ball) {
@@ -27,12 +36,49 @@ void ClampBallInsideArena(Ball& ball) {
 
 }  // namespace
 
-World::World(Rng::Seed seed)
+const char* AttackKindName(AttackKind kind) {
+  switch (kind) {
+    case AttackKind::kSniper:
+      return "狙击";
+    case AttackKind::kShotgun:
+      return "散射";
+    case AttackKind::kSpike:
+      return "地刺";
+  }
+  return "?";
+}
+
+const wchar_t* AttackKindWideName(AttackKind kind) {
+  switch (kind) {
+    case AttackKind::kSniper:
+      return L"狙击";
+    case AttackKind::kShotgun:
+      return L"散射";
+    case AttackKind::kSpike:
+      return L"地刺";
+  }
+  return L"?";
+}
+
+bool ParseAttackKind(const char* text, AttackKind* out) {
+  if (std::strcmp(text, "sniper") == 0) {
+    *out = AttackKind::kSniper;
+  } else if (std::strcmp(text, "shotgun") == 0) {
+    *out = AttackKind::kShotgun;
+  } else if (std::strcmp(text, "spike") == 0) {
+    *out = AttackKind::kSpike;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+World::World(Rng::Seed seed, AttackKind red_kind, AttackKind blue_kind)
     : rng_(seed), fx_rng_(seed ^ kFxSeedSalt), seed_(seed) {
   red_.team = Team::kRed;
-  red_.attack = AttackKind::kSniper;
+  red_.attack = red_kind;
   blue_.team = Team::kBlue;
-  blue_.attack = AttackKind::kShotgun;
+  blue_.attack = blue_kind;
   SpawnBalls();
 }
 
@@ -65,16 +111,22 @@ void World::SpawnBalls() {
 }
 
 void World::InitMotion(Ball& ball) {
-  // #3 初始方向、#4 初始速度
+  // #3 初始方向、#4 初始速度（地刺球按 speed_multiplier 加速）
+  const double speed_factor =
+      ball.attack == AttackKind::kSpike ? kSpike.speed_multiplier : 1.0;
   ball.vel = FromAngle(rng_.Angle()) *
-             (kBallBaseSpeed * rng_.Uniform(1.0 - kBallSpeedJitter,
-                                            1.0 + kBallSpeedJitter));
+             (kBallBaseSpeed * speed_factor *
+              rng_.Uniform(1.0 - kBallSpeedJitter, 1.0 + kBallSpeedJitter));
   ball.radius = kBallRadius;
   ball.hp = kBallHp;
   ball.hit_flash = 0.0;
-  // 首次攻击冷却：避免两球开局同步出手
-  ball.attack_cooldown =
-      BaseInterval(ball.attack) * rng_.Uniform(kInitialCooldownLo, 1.0);
+  if (ball.attack == AttackKind::kSpike) {
+    ball.attack_cooldown = 0.0;  // 地刺球无首发冷却，接触即可能触伤
+  } else {
+    // 首次攻击冷却：避免两球开局同步出手
+    ball.attack_cooldown =
+        BaseInterval(ball.attack) * rng_.Uniform(kInitialCooldownLo, 1.0);
+  }
 }
 
 void World::Step() {
@@ -144,12 +196,32 @@ void World::ResolveBallCollision() {
     blue_.vel = blue_.vel + n * approach;
   }
 
+  // 地刺球：接触瞬间用尖刺伤害对手（其他球碰撞不造成伤害）
+  TrySpikeDamage(red_, blue_);
+  TrySpikeDamage(blue_, red_);
+
   ClampBallInsideArena(red_);
   ClampBallInsideArena(blue_);
 }
 
+void World::TrySpikeDamage(Ball& spike, Ball& victim) {
+  if (spike.attack != AttackKind::kSpike) return;
+  if (spike.attack_cooldown > 0.0) return;  // 冷却中
+  spike.attack_cooldown = kSpike.cooldown;
+
+  victim.hp -= kSpike.contact_damage;
+  victim.hit_flash = 1.0;
+  if (spike.team == Team::kRed) {
+    ++red_hits_;
+  } else {
+    ++blue_hits_;
+  }
+  SpawnHitEffects(spike.team, victim.pos, victim, kSpike.contact_damage);
+}
+
 void World::UpdateAttack(Ball& shooter, const Ball& target, double dt) {
   shooter.attack_cooldown -= dt;
+  if (shooter.attack == AttackKind::kSpike) return;  // 靠碰撞，不发射子弹
   if (shooter.attack_cooldown > 0.0) return;
 
   if (shooter.attack == AttackKind::kSniper) {
@@ -249,19 +321,20 @@ void World::ResolveProjectileHits() {
     } else {
       ++blue_hits_;
     }
-    SpawnHitEffects(p, victim);
+    SpawnHitEffects(p.owner, p.pos, victim, p.damage);
   }
   std::erase_if(projectiles_,
                 [](const Projectile& p) { return p.dead; });
 }
 
-void World::SpawnHitEffects(const Projectile& bullet, const Ball& victim) {
+void World::SpawnHitEffects(Team owner, Vec2 impact_pos, const Ball& victim,
+                            double damage) {
   constexpr int kSparkCount = 8;
 
   // 扩散圆环：以受击球心为圆心向外扩散
   Effect ring;
   ring.kind = EffectKind::kRing;
-  ring.owner = bullet.owner;
+  ring.owner = owner;
   ring.pos = victim.pos;
   ring.lifetime = 0.35;
   ring.value = victim.radius;  // 起始半径
@@ -271,8 +344,8 @@ void World::SpawnHitEffects(const Projectile& bullet, const Ball& victim) {
   for (int i = 0; i < kSparkCount; ++i) {
     Effect spark;
     spark.kind = EffectKind::kSpark;
-    spark.owner = bullet.owner;
-    spark.pos = bullet.pos;
+    spark.owner = owner;
+    spark.pos = impact_pos;
     spark.vel = FromAngle(fx_rng_.Angle()) * fx_rng_.Uniform(120.0, 320.0);
     spark.lifetime = fx_rng_.Uniform(0.18, 0.32);
     spark.value = fx_rng_.Uniform(2.5, 4.5);  // 火花半径
@@ -282,11 +355,11 @@ void World::SpawnHitEffects(const Projectile& bullet, const Ball& victim) {
   // 上浮伤害数字：从受击球上方飘起
   Effect number;
   number.kind = EffectKind::kDamageNumber;
-  number.owner = bullet.owner;
+  number.owner = owner;
   number.pos = {victim.pos.x, victim.pos.y - victim.radius - 4.0};
   number.vel = {0.0, -80.0};
   number.lifetime = 0.7;
-  number.value = bullet.damage;
+  number.value = damage;
   effects_.push_back(number);
 }
 

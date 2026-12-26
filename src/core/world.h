@@ -9,8 +9,13 @@
 namespace ball_fight {
 
 enum class Team { kRed, kBlue };
-enum class AttackKind { kSniper, kShotgun };
+enum class AttackKind { kSniper, kShotgun, kSpike };
 enum class MatchState { kOngoing, kRedWin, kBlueWin, kDraw };
+
+// 球的种类（攻击方式）显示名与命令行键名
+const char* AttackKindName(AttackKind kind);           // "狙击" / "散射" / "地刺"
+const wchar_t* AttackKindWideName(AttackKind kind);    // 宽字符版（窗口渲染用）
+bool ParseAttackKind(const char* text, AttackKind* out);  // sniper / shotgun / spike
 
 // 一只「蛐蛐」（球）。
 struct Ball {
@@ -52,7 +57,9 @@ struct Effect {
 // 固定步长推进；所有行为只取决于构造时的 seed。
 class World {
  public:
-  explicit World(Rng::Seed seed);
+  // 对战场双方种类默认：狙击（红） vs 散射（蓝）
+  explicit World(Rng::Seed seed, AttackKind red_kind = AttackKind::kSniper,
+                 AttackKind blue_kind = AttackKind::kShotgun);
 
   // 推进一个固定步长 kFixedDt（对局结束后调用无效果）。
   void Step();
@@ -72,12 +79,14 @@ class World {
   void InitMotion(Ball& ball);
   void MoveBall(Ball& ball, double dt);
   void ResolveBallCollision();
+  void TrySpikeDamage(Ball& spike, Ball& victim);
   void UpdateAttack(Ball& shooter, const Ball& target, double dt);
   void FireSniper(const Ball& shooter, const Ball& target);
   void FireShotgun(const Ball& shooter, const Ball& target);
   void MoveProjectiles(double dt);
   void ResolveProjectileHits();
-  void SpawnHitEffects(const Projectile& bullet, const Ball& victim);
+  void SpawnHitEffects(Team owner, Vec2 impact_pos, const Ball& victim,
+                       double damage);
   void UpdateEffects(double dt);
   void UpdateResult();
 

@@ -28,6 +28,8 @@ constexpr std::uint32_t kAviifKeyFrame = 0x10;
 constexpr std::uint32_t kMicroSecPerFrame = 1000000 / VideoRecorder::kFps;
 constexpr ULONG kJpegQuality = 80;
 constexpr double kEndCaptureSeconds = 1.5;  // 对局结束后补录的结束画面时长
+// 编码队列上限：队列满时丢新帧（正常机器上队列仅 0~2 帧）
+constexpr std::size_t kMaxQueuedFrames = 24;
 
 void WriteTag(std::FILE* file, const char tag[4]) {
   std::fwrite(tag, 1, 4, file);
@@ -49,6 +51,69 @@ void PatchU32(std::FILE* file, long pos, std::uint32_t value) {
   std::fseek(file, end, SEEK_SET);
 }
 
+// 查找系统 JPEG 编码器的 CLSID（需先 GdiplusStartup）
+bool FindJpegEncoder(CLSID* out) {
+  UINT count = 0;
+  UINT bytes = 0;
+  Gdiplus::GetImageEncodersSize(&count, &bytes);
+  if (bytes == 0) return false;
+  std::vector<std::uint8_t> buffer(bytes);
+  auto* codecs = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
+  if (Gdiplus::GetImageEncoders(count, bytes, codecs) != Gdiplus::Ok) {
+    return false;
+  }
+  for (UINT i = 0; i < count; ++i) {
+    if (std::wcscmp(codecs[i].MimeType, L"image/jpeg") == 0) {
+      *out = codecs[i].Clsid;
+      return true;
+    }
+  }
+  return false;
+}
+
+// 把 BGRA 像素编码成 JPEG（调用线程需已 GdiplusStartup）
+bool EncodeJpegFrame(int width, int height, const void* bgra, int stride,
+                     const CLSID& jpeg_clsid,
+                     std::vector<std::uint8_t>* out) {
+  Gdiplus::Bitmap bmp(width, height, stride, PixelFormat32bppRGB,
+                      static_cast<BYTE*>(const_cast<void*>(bgra)));
+  if (bmp.GetLastStatus() != Gdiplus::Ok) return false;
+
+  IStream* stream = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return false;
+
+  ULONG quality = kJpegQuality;
+  Gdiplus::EncoderParameters params;
+  params.Count = 1;
+  params.Parameter[0].Guid = Gdiplus::EncoderQuality;
+  params.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
+  params.Parameter[0].NumberOfValues = 1;
+  params.Parameter[0].Value = &quality;
+
+  const Gdiplus::Status status = bmp.Save(stream, &jpeg_clsid, &params);
+  if (status != Gdiplus::Ok) {
+    stream->Release();
+    return false;
+  }
+
+  STATSTG stat{};
+  stream->Stat(&stat, STATFLAG_NONAME);
+  const std::uint64_t size = stat.cbSize.QuadPart;
+  HGLOBAL global = nullptr;
+  GetHGlobalFromStream(stream, &global);
+  const void* data = GlobalLock(global);
+  if (!data || size == 0) {
+    if (data) GlobalUnlock(global);
+    stream->Release();
+    return false;
+  }
+  out->resize(static_cast<std::size_t>(size));
+  std::memcpy(out->data(), data, out->size());
+  GlobalUnlock(global);
+  stream->Release();
+  return true;
+}
+
 }  // namespace
 
 VideoRecorder::~VideoRecorder() { Finish(); }
@@ -64,14 +129,14 @@ bool VideoRecorder::Start(const std::filesystem::path& path, int width,
   max_frame_size_ = 0;
   total_frame_bytes_ = 0;
   index_.clear();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    queue_.clear();
+    stop_ = false;
+  }
 
   file_ = std::fopen(path.string().c_str(), "wb+");
   if (!file_) return false;
-  if (!InitEncoder()) {
-    std::fclose(file_);
-    file_ = nullptr;
-    return false;
-  }
 
   // —— RIFF('AVI ') ——
   WriteTag(file_, "RIFF");
@@ -161,15 +226,36 @@ bool VideoRecorder::Start(const std::filesystem::path& path, int width,
   WriteU32(file_, 0);  // 结束时回填
   WriteTag(file_, "movi");
   movi_base_ = std::ftell(file_) - 4;  // "movi" 四字符码所在偏移（idx1 基准）
+
+  // 抓起帧之后，JPEG 编码与写盘都在工作线程里做，不拖慢渲染
+  worker_ = std::thread(&VideoRecorder::WorkerMain, this);
   return true;
 }
 
 bool VideoRecorder::AddFrame(const void* bgra, int stride) {
-  if (!file_) return false;
+  if (!file_ || !worker_.joinable()) return false;
 
-  std::vector<std::uint8_t> jpeg;
-  if (!EncodeJpeg(bgra, stride, &jpeg)) return false;
+  // 只拷贝像素入队（很快）；JPEG 编码在 WorkerMain 里做
+  const int row_bytes = width_ * 4;
+  std::vector<std::uint8_t> pixels(
+      static_cast<std::size_t>(row_bytes) * static_cast<std::size_t>(height_));
+  const auto* src = static_cast<const std::uint8_t*>(bgra);
+  for (int y = 0; y < height_; ++y) {
+    std::memcpy(pixels.data() + static_cast<std::size_t>(y) * row_bytes,
+                src + static_cast<std::size_t>(y) * stride,
+                static_cast<std::size_t>(row_bytes));
+  }
 
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (queue_.size() >= kMaxQueuedFrames) return false;  // 极端卡顿：丢帧保实时
+    queue_.push_back(std::move(pixels));
+  }
+  cv_.notify_one();
+  return true;
+}
+
+void VideoRecorder::WriteFrameChunk(const std::vector<std::uint8_t>& jpeg) {
   const long chunk_pos = std::ftell(file_);
   WriteTag(file_, "00dc");
   WriteU32(file_, static_cast<std::uint32_t>(jpeg.size()));
@@ -187,11 +273,18 @@ bool VideoRecorder::AddFrame(const void* bgra, int stride) {
   max_frame_size_ = std::max(max_frame_size_, entry.size);
   total_frame_bytes_ += jpeg.size();
   ++frame_count_;
-  return true;
 }
 
 void VideoRecorder::Finish() {
   if (!file_) return;
+
+  // 通知工作线程：处理完队列中剩余的帧后退出
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop_ = true;
+  }
+  cv_.notify_all();
+  if (worker_.joinable()) worker_.join();
 
   // idx1：索引表
   WriteTag(file_, "idx1");
@@ -224,87 +317,35 @@ void VideoRecorder::Finish() {
 
   std::fclose(file_);
   file_ = nullptr;
-  ShutdownEncoder();
 }
 
-bool VideoRecorder::InitEncoder() {
+void VideoRecorder::WorkerMain() {
+  // GDI+ 约定：使用它的线程各自 Startup / Shutdown
   Gdiplus::GdiplusStartupInput input;
   ULONG_PTR token = 0;
-  if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) {
-    return false;
-  }
-  gdiplus_token_ = static_cast<unsigned long long>(token);
-  gdiplus_ready_ = true;
+  const bool gdi_ok =
+      Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok;
+  CLSID jpeg_clsid{};
+  const bool encoder_ok = gdi_ok && FindJpegEncoder(&jpeg_clsid);
 
-  UINT count = 0;
-  UINT bytes = 0;
-  Gdiplus::GetImageEncodersSize(&count, &bytes);
-  if (bytes == 0) return false;
-  std::vector<std::uint8_t> buffer(bytes);
-  auto* codecs = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
-  if (Gdiplus::GetImageEncoders(count, bytes, codecs) != Gdiplus::Ok) {
-    return false;
-  }
-  for (UINT i = 0; i < count; ++i) {
-    if (std::wcscmp(codecs[i].MimeType, L"image/jpeg") == 0) {
-      std::memcpy(jpeg_clsid_, &codecs[i].Clsid, 16);
-      return true;
+  std::vector<std::uint8_t> jpeg;
+  for (;;) {
+    std::vector<std::uint8_t> pixels;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+      if (queue_.empty()) break;  // stop_ 且队列已清空 → 退出
+      pixels = std::move(queue_.front());
+      queue_.pop_front();
+    }
+    if (!encoder_ok) continue;
+    if (EncodeJpegFrame(width_, height_, pixels.data(), width_ * 4, jpeg_clsid,
+                        &jpeg)) {
+      WriteFrameChunk(jpeg);
     }
   }
-  return false;
-}
 
-void VideoRecorder::ShutdownEncoder() {
-  if (gdiplus_ready_) {
-    Gdiplus::GdiplusShutdown(static_cast<ULONG_PTR>(gdiplus_token_));
-    gdiplus_ready_ = false;
-    gdiplus_token_ = 0;
-  }
-}
-
-bool VideoRecorder::EncodeJpeg(const void* bgra, int stride,
-                               std::vector<std::uint8_t>* out) {
-  if (!gdiplus_ready_) return false;
-
-  // GDI+ 只读包装像素：32bppRGB（BGRA 字节序，无 alpha 语义）
-  Gdiplus::Bitmap bmp(width_, height_, stride, PixelFormat32bppRGB,
-                      static_cast<BYTE*>(const_cast<void*>(bgra)));
-  if (bmp.GetLastStatus() != Gdiplus::Ok) return false;
-
-  IStream* stream = nullptr;
-  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return false;
-
-  ULONG quality = kJpegQuality;
-  Gdiplus::EncoderParameters params;
-  params.Count = 1;
-  params.Parameter[0].Guid = Gdiplus::EncoderQuality;
-  params.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
-  params.Parameter[0].NumberOfValues = 1;
-  params.Parameter[0].Value = &quality;
-
-  const Gdiplus::Status status =
-      bmp.Save(stream, reinterpret_cast<const CLSID*>(jpeg_clsid_), &params);
-  if (status != Gdiplus::Ok) {
-    stream->Release();
-    return false;
-  }
-
-  STATSTG stat{};
-  stream->Stat(&stat, STATFLAG_NONAME);
-  const std::uint64_t size = stat.cbSize.QuadPart;
-  HGLOBAL global = nullptr;
-  GetHGlobalFromStream(stream, &global);
-  const void* data = GlobalLock(global);
-  if (!data || size == 0) {
-    if (data) GlobalUnlock(global);
-    stream->Release();
-    return false;
-  }
-  out->resize(static_cast<std::size_t>(size));
-  std::memcpy(out->data(), data, out->size());
-  GlobalUnlock(global);
-  stream->Release();
-  return true;
+  if (gdi_ok) Gdiplus::GdiplusShutdown(token);
 }
 
 // —— MatchRecorder ——
@@ -350,12 +391,19 @@ bool MatchRecorder::AfterDraw(const World& world,
 
   if (world.state() == MatchState::kOngoing) {
     // 按对局时间每 1/kFps 秒抓一帧（与渲染帧率解耦）
-    if (world.elapsed_time() + 1e-9 >= next_capture_) {
+    const double elapsed = world.elapsed_time();
+    const double frame_interval = 1.0 / VideoRecorder::kFps;
+    if (elapsed + 1e-9 >= next_capture_) {
       GrabFrame();
-      next_capture_ += 1.0 / VideoRecorder::kFps;
-      if (next_capture_ <= world.elapsed_time()) {
-        // 卡顿导致掉帧时直接跳过错过的时刻，避免连录同一帧
-        next_capture_ = world.elapsed_time() + 1.0 / VideoRecorder::kFps;
+      next_capture_ += frame_interval;
+      // 渲染跟不上时用重复帧补齐时间轴（最多补 8 帧，防极端卡顿）
+      for (int extra = 0; extra < 8 && next_capture_ <= elapsed + 1e-9;
+           ++extra) {
+        GrabFrame();
+        next_capture_ += frame_interval;
+      }
+      if (next_capture_ <= elapsed) {
+        next_capture_ = elapsed + frame_interval;
       }
     }
     return false;

@@ -12,7 +12,10 @@ constexpr double kMaxFrameTime = 0.25;
 
 }  // namespace
 
-Game::Game(Rng::Seed seed) : world_(seed) {}
+Game::Game(Rng::Seed seed, AttackKind red_kind, AttackKind blue_kind)
+    : red_kind_(red_kind),
+      blue_kind_(blue_kind),
+      world_(seed, red_kind, blue_kind) {}
 
 void Game::Advance(double real_seconds) {
   accumulator_ += std::min(real_seconds, kMaxFrameTime);
@@ -23,7 +26,7 @@ void Game::Advance(double real_seconds) {
 }
 
 void Game::Restart(Rng::Seed seed) {
-  world_ = World(seed);
+  world_ = World(seed, red_kind_, blue_kind_);
   accumulator_ = 0.0;
 }
 

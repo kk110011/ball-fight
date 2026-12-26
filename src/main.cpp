@@ -24,10 +24,13 @@
 
 namespace {
 
+using ball_fight::AttackKind;
+using ball_fight::AttackKindName;
 using ball_fight::Game;
 using ball_fight::HeadlessOptions;
 using ball_fight::MatchRecorder;
 using ball_fight::MatchState;
+using ball_fight::ParseAttackKind;
 using ball_fight::Renderer;
 using ball_fight::Rng;
 
@@ -36,6 +39,7 @@ void PrintUsage() {
       "用法:\n"
       "  ball_fight.exe                             打开窗口对战（随机 seed）\n"
       "  ball_fight.exe --seed N                    指定 seed 打开窗口\n"
+      "  ball_fight.exe --vs 红,蓝                   指定对战双方：sniper / shotgun / spike（默认 sniper,shotgun）\n"
       "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.avi\n"
       "  ball_fight.exe --headless [--games N] [--seed S]\n"
       "                                             无画面批跑（默认 1000 局）\n"
@@ -48,6 +52,16 @@ bool ParseSeed(const char* text, Rng::Seed* out) {
   if (end == text || *end != '\0') return false;
   *out = static_cast<Rng::Seed>(value);
   return true;
+}
+
+// 解析 "红,蓝" 形式的对战双方，如 sniper,shotgun / spike,sniper
+bool ParseVs(const char* text, AttackKind* red, AttackKind* blue) {
+  const char* comma = std::strchr(text, ',');
+  if (!comma) return false;
+  const std::string left(text, static_cast<std::size_t>(comma - text));
+  const std::string right(comma + 1);
+  return ParseAttackKind(left.c_str(), red) &&
+         ParseAttackKind(right.c_str(), blue);
 }
 
 // 同时打印到控制台并追加到工作目录下的 ball_fight.log
@@ -79,15 +93,17 @@ std::string SavedRecordingMessage(const MatchRecorder& recorder) {
          std::to_string(recorder.frame_count()) + " 帧）";
 }
 
-int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record) {
+int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record,
+              AttackKind red_kind, AttackKind blue_kind) {
   std::unique_ptr<Renderer> renderer = ball_fight::CreateWin32Renderer();
   if (!renderer) {
     std::fprintf(stderr, "窗口创建失败\n");
     return 1;
   }
 
-  Game game(has_seed ? seed : Rng::RandomSeed());
-  LogLine("开局 seed=" + std::to_string(game.seed()));
+  Game game(has_seed ? seed : Rng::RandomSeed(), red_kind, blue_kind);
+  LogLine("开局 seed=" + std::to_string(game.seed()) + " 对战=" +
+          AttackKindName(red_kind) + " vs " + AttackKindName(blue_kind));
 
   MatchRecorder recorder(renderer.get(), record);
   if (const std::string path = recorder.BeginMatch(game.seed());
@@ -162,6 +178,8 @@ int main(int argc, char** argv) {
   Rng::Seed seed = 0;
   bool has_seed = false;
   int max_frames = 0;
+  AttackKind red_kind = AttackKind::kSniper;
+  AttackKind blue_kind = AttackKind::kShotgun;
 
   for (int i = 1; i < argc; ++i) {
     const char* arg = argv[i];
@@ -175,6 +193,13 @@ int main(int argc, char** argv) {
         return 2;
       }
       has_seed = true;
+    } else if (std::strcmp(arg, "--vs") == 0 && i + 1 < argc) {
+      if (!ParseVs(argv[++i], &red_kind, &blue_kind)) {
+        std::fprintf(stderr,
+                     "--vs 格式应为 红,蓝（sniper / shotgun / spike），"
+                     "如 sniper,shotgun 或 spike,sniper\n");
+        return 2;
+      }
     } else if (std::strcmp(arg, "--frames") == 0 && i + 1 < argc) {
       max_frames = std::atoi(argv[++i]);
     } else if (std::strcmp(arg, "--record") == 0) {
@@ -195,7 +220,9 @@ int main(int argc, char** argv) {
     options.games = games;
     options.base_seed = seed;
     options.has_base_seed = has_seed;
+    options.red_kind = red_kind;
+    options.blue_kind = blue_kind;
     return ball_fight::RunHeadless(options);
   }
-  return RunWindow(seed, has_seed, max_frames, record);
+  return RunWindow(seed, has_seed, max_frames, record, red_kind, blue_kind);
 }

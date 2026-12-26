@@ -7,6 +7,9 @@
 - 场地 `1000 × 1000`：球匀速直线运动，撞墙镜面反弹，两球相撞完全弹性碰撞
 - 🔴 红球「狙击」：单发高速高伤子弹，瞄准带随机偏差，有概率被闪避
 - 🔵 蓝球「散射」：扇形多发低伤弹幕
+- 🌵 地刺球（spike）：球面 12 根尖刺，撞到对手立即触伤（60 伤 / 1.0s 冷却，初速 ×1.4）；
+  **普通碰撞不掉血**，只有地刺的尖刺会触伤
+- 对战双方可用 `--vs 红,蓝` 指定（`sniper` / `shotgun` / `spike`，默认 `sniper,shotgun`）
 - 随机性：出生位置 / 初始方向 / 攻击节奏 / 瞄准偏差 / 闪避判定，
   全部由单一 seed 控制，**同 seed 结果完全可复现**
 - 胜负：HP ≤ 0 判负；60 秒超时按剩余血量判定；同时阵亡为平局
@@ -34,8 +37,9 @@ cmake --build --preset release     # 构建
 |---|---|
 | `ball_fight.exe` | 打开窗口对战（随机 seed） |
 | `ball_fight.exe --seed N` | 指定 seed 开局（可复现） |
-| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.avi`（MJPEG AVI，30fps） |
-| `ball_fight.exe --headless --games 1000 --seed 1` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
+| `ball_fight.exe --vs spike,sniper` | 指定对战双方：`sniper` / `shotgun` / `spike`（默认 `sniper,shotgun`） |
+| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.avi`（MJPEG AVI，60fps） |
+| `ball_fight.exe --headless --games 1000 --seed 1 [--vs spike,sniper]` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
 | `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |
 
 窗口内操作：`R` 重开 / `Esc` 退出。

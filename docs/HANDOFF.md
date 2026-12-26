@@ -14,8 +14,12 @@
   - 观感：球半径 25→40、子弹半径 6→10；球内居中显示 HP 数字（font_ball_）
   - 命中特效：受击闪白 + 白描边、扩散圆环、8 粒飞溅火花、上浮伤害数字（`fx_rng_` 独立随机流）
   - 日志：`ball_fight.log`（开局/重开 seed、对局结果、录像路径）；画面上不再显示 seed
-  - 录像：`--record` → `recordings/match_<seed>.avi`（AVI MJPEG，30 fps，GDI+ 编 JPEG；
-    对局结束补录 1.5 s 结束画面；中途退出也会补写索引保存）
+  - 录像：`--record` → `recordings/match_<seed>.avi`（AVI MJPEG，60 fps，GDI+ 编 JPEG；
+    抓帧与编码分线程，对局结束补录 1.5 s 结束画面；中途退出也会补写索引保存）
+  - 地刺球 spike：撞到对手即触伤（60 伤 / 1.0 s 冷却 / 初速 ×1.4），普通球碰撞不掉血
+  - `--vs 红,蓝` 可选对战双方：sniper / shotgun / spike（默认 sniper,shotgun）
+  - 平衡（1000 局 × 2 组种子）：地刺对狙击 52.1%/52.0%，地刺对散射 51.5%/52.0%；
+    默认狙击 vs 散射仍 54.8%；地刺内战对称 → 100% 平局
   - 参数校准（球 40 / 子弹 10）：3000 局红胜率 54.8% / 50.5% / 52.2%（种子段 1 / 100000 / 500000），
     平均时长约 14.5 s，命中率红约 28% / 蓝约 24%
   - 已验证：同 seed 输出一致；窗口截图检查（HUD / 球 / 子弹 / 球内血量正常）
@@ -40,6 +44,8 @@ cmake --build --preset release
 .\build\bin\Release\ball_fight.exe --seed 7 --frames 150
 # 录像冒烟：跑 240 帧后退出，应生成 recordings/match_7.avi 并写入 ball_fight.log
 .\build\bin\Release\ball_fight.exe --seed 7 --record --frames 240
+# 指定对战组合批跑（地刺球平衡）；不写 --vs 时为默认 sniper,shotgun
+.\build\bin\Release\ball_fight.exe --headless --games 1000 --seed 1 --vs spike,sniper
 ```
 
 ## TODO / 下一步（V1.1 候选，按兴趣挑）
@@ -64,6 +70,8 @@ cmake --build --preset release
 | 2026-12-27 | 命中特效加强 | 纯视觉 Effect 实体 + 独立 fx RNG，不扰动模拟随机流与胜率校准 |
 | 2026-12-27 | seed 不显示在画面，只写日志 | 用户需求；录屏/观战画面更干净 |
 | 2026-12-27 | 录像用自写 AVI(MJPEG) + GDI+ 编 JPEG | 零第三方依赖；帧可直接抽 JPEG 验证；兼容性广 |
+| 2026-12-27 | 地刺球：被动尖刺，接触伤害 60 / 冷却 1.0s / 初速 ×1.4 | 被动近战；批跑把地刺对狙击、对散射都校准到 ≈52% |
+| 2026-12-27 | 录像 30→60 fps；抓帧入队（主线程）与编码写盘（工作线程）分离 | 帧率更高且渲染不被编码拖慢（240 帧：3.76s→3.78s） |
 
 ## 踩坑记录
 
@@ -80,6 +88,8 @@ cmake --build --preset release
    必须重跑批跑确认胜率仍在 45%~55%
 7. GDI+ 编 JPEG 需链接 `gdiplus` + `ole32`（CreateStreamOnHGlobal），先 `GdiplusStartup`；
    MSVC 对 `fopen` 报 C4996 → CMake 加 `_CRT_SECURE_NO_WARNINGS`
+8. 录像线程化：GDI+ 需在工作线程内自行 GdiplusStartup/Shutdown；主线程只 memcpy 像素入队
+   （队列上限 24 帧）；渲染跟不上 60 fps 时用重复帧补齐时间轴
 
 ## 复现注意
 
