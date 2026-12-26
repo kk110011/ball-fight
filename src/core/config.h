@@ -14,7 +14,7 @@ inline constexpr double kMaxMatchTime = 60.0;   // 单局时限（秒）
 // —— 球 ——
 inline constexpr double kBallRadius = 55.0;
 inline constexpr double kBallHp = 100.0;
-inline constexpr double kBallBaseSpeed = 350.0;
+inline constexpr double kBallBaseSpeed = 450.0;
 inline constexpr double kBallSpeedJitter = 0.10;  // 初速 × U(0.9, 1.1)
 inline constexpr double kSpawnMargin = 80.0;      // 出生点（球心）距墙 ≥ 80
 inline constexpr double kSpawnMinGap = 150.0;     // 两球出生最小间距
@@ -29,7 +29,7 @@ inline constexpr double kInitialCooldownLo = 0.5;      // 首次冷却 = 间隔 
 struct SniperConfig {
   double interval = 1.0;        // 基础攻击间隔（秒）
   double damage = 10.0;         // 单发伤害
-  double bullet_speed = 900.0;  // 子弹速度
+  double bullet_speed = 1150.0;  // 子弹速度
   double spread_deg = 6.0;      // 瞄准偏差 ±(度)
   double dodge_chance = 0.15;   // 被闪避概率
 };
@@ -40,7 +40,7 @@ inline constexpr SniperConfig kSniper{};
 struct ShotgunConfig {
   double interval = 1.63;       // 基础攻击间隔（秒）
   double damage = 4.0;          // 每发伤害
-  double bullet_speed = 600.0;  // 子弹速度
+  double bullet_speed = 770.0;  // 子弹速度
   double fan_deg = 20.0;        // 扇形半张角（度）
   int fan_count = 5;            // 每次发射弹数
   double jitter_deg = 3.0;      // 每发额外随机抖动 ±(度)
@@ -51,7 +51,7 @@ inline constexpr ShotgunConfig kShotgun{};
 struct SpikeConfig {
   double contact_damage = 30.0;    // 尖刺接触一次的伤害
   double cooldown = 1.0;           // 两次触伤之间的冷却（秒）
-  double speed_multiplier = 1.46;  // 初速倍率（撞得更勤，接触机会更多）
+  double speed_multiplier = 1.15;  // 初速倍率（撞得更勤，接触机会更多）
 };
 inline constexpr SpikeConfig kSpike{};
 
@@ -61,7 +61,7 @@ inline constexpr SpikeConfig kSpike{};
 struct PoisonConfig {
   double drop_interval = 0.45;    // 每隔多少秒留下一团毒气（基础值，带间隔抖动）
   double cloud_radius = 105.0;    // 毒气云半径（球心进入圈内才算中毒）
-  double cloud_lifetime = 4.2;    // 每团毒气的存在时长（秒）
+  double cloud_lifetime = 3.7;    // 每团毒气的存在时长（秒）
   double tick_interval = 0.5;     // 在毒气里累计满这么多秒就掉一次血
   double damage = 12.0;           // 每次中毒伤害
   double speed_multiplier = 1.0;  // 初速倍率（调大可加快移动 / 拉疏毒气轨迹）
