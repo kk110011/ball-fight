@@ -46,7 +46,6 @@ constexpr COLORREF kColorArenaBorder = RGB(130, 130, 150);
 constexpr COLORREF kColorOverlay = RGB(14, 14, 18);
 constexpr COLORREF kColorHpBack = RGB(55, 55, 65);
 constexpr COLORREF kColorText = RGB(230, 230, 235);
-constexpr COLORREF kColorTextDim = RGB(150, 150, 165);
 constexpr COLORREF kColorHpText = RGB(255, 255, 255);  // 球内血量数字
 constexpr COLORREF kColorRed = RGB(235, 70, 70);
 constexpr COLORREF kColorBlue = RGB(70, 130, 240);
@@ -88,6 +87,7 @@ class Win32Renderer final : public Renderer {
   bool PumpMessages() override;
   bool TakeRestartRequest() override;
   void Draw(const World& world) override;
+  const void* FrameBits(int* width, int* height, int* stride) override;
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
@@ -109,6 +109,7 @@ class Win32Renderer final : public Renderer {
   HDC mem_dc_ = nullptr;
   HBITMAP back_bmp_ = nullptr;
   HBITMAP old_bmp_ = nullptr;
+  void* dib_bits_ = nullptr;  // DIB 后台缓冲像素（录像用）
   bool running_ = true;
   bool restart_requested_ = false;
 
@@ -174,10 +175,18 @@ bool Win32Renderer::Init() {
   ShowWindow(hwnd_, SW_SHOW);
   UpdateWindow(hwnd_);
 
-  // 后台缓冲：内存 DC + 位图
+  // 后台缓冲：内存 DC + 32bpp DIB（top-down），方便直接读像素（录像用）
   HDC screen_dc = GetDC(hwnd_);
   mem_dc_ = CreateCompatibleDC(screen_dc);
-  back_bmp_ = CreateCompatibleBitmap(screen_dc, kClientWidth, kClientHeight);
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = kClientWidth;
+  bmi.bmiHeader.biHeight = -kClientHeight;  // 负值 = top-down
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  back_bmp_ = CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &dib_bits_,
+                               nullptr, 0);
   ReleaseDC(hwnd_, screen_dc);
   if (!mem_dc_ || !back_bmp_) return false;
   old_bmp_ = static_cast<HBITMAP>(SelectObject(mem_dc_, back_bmp_));
@@ -271,6 +280,14 @@ bool Win32Renderer::TakeRestartRequest() {
   const bool requested = restart_requested_;
   restart_requested_ = false;
   return requested;
+}
+
+const void* Win32Renderer::FrameBits(int* width, int* height, int* stride) {
+  if (!dib_bits_) return nullptr;
+  *width = kClientWidth;
+  *height = kClientHeight;
+  *stride = kClientWidth * 4;
+  return dib_bits_;
 }
 
 void Win32Renderer::Draw(const World& world) {
@@ -462,13 +479,10 @@ void Win32Renderer::DrawHud(const World& world) {
   DrawHpBar(kClientWidth - kHudMargin - kHpBarWidth, kHpBarTop, kHpBarWidth,
             kHpBarHeight, blue_hp / kBallHp, brush_blue_);
 
-  // —— 中：时间与 seed ——
+  // —— 中：对局时间（seed 只写日志，不显示在画面）——
   std::swprintf(text, 64, L"%.1f / %.0f s", world.elapsed_time(),
                 kMaxMatchTime);
-  DrawCenteredText(8, kColorText, text);
-  std::swprintf(text, 64, L"seed %llu",
-                static_cast<unsigned long long>(world.seed()));
-  DrawCenteredText(30, kColorTextDim, text);
+  DrawCenteredText(16, kColorText, text);
 
   SelectObject(mem_dc_, old_font);
 }
@@ -500,16 +514,7 @@ void Win32Renderer::DrawEndOverlay(const World& world) {
   SetTextColor(mem_dc_, kColorText);
   RECT hint_rect{arena.left, kArenaTop + 420, arena.right,
                  kArenaTop + 452};
-  DrawTextW(mem_dc_, L"按 R 重开（换新 seed） · 按 Esc 退出", -1, &hint_rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-  wchar_t text[64];
-  std::swprintf(text, 64, L"seed %llu",
-                static_cast<unsigned long long>(world.seed()));
-  SetTextColor(mem_dc_, kColorTextDim);
-  RECT seed_rect{arena.left, kArenaTop + 458, arena.right,
-                 kArenaTop + 488};
-  DrawTextW(mem_dc_, text, -1, &seed_rect,
+  DrawTextW(mem_dc_, L"按 R 重开 · 按 Esc 退出", -1, &hint_rect,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
   SelectObject(mem_dc_, old_font);

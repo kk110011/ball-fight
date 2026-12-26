@@ -57,10 +57,18 @@
 
 - HP ≤ 0 判负；**同一 tick 双亡 → 平局**
 - 60 s 超时：HP 高者胜，相等平局
-- 结束画面显示赢家 + 本局 seed；`R` 重开（新 seed）/ `Esc` 退出
-- seed 用 `random_device` 生成，或用 `--seed N` 指定
-- 渲染：球体中央居中显示当前 HP 数字；顶部 HUD 有血条、计时与 seed
+- 结束画面显示赢家；`R` 重开 / `Esc` 退出
+- seed 用 `random_device` 生成，或用 `--seed N` 指定；**seed 不显示在画面**，写入日志（控制台 + `ball_fight.log`）
+- 渲染：球体中央居中显示当前 HP 数字；顶部 HUD 有血条、计时
 - 受击特效：球闪白 + 白色描边、扩散圆环、飞溅火花、上浮伤害数字
+
+### 2.5 录像（`--record`）
+
+- 每局（含重开后的下一局）录制为 `recordings/match_<seed>.avi`
+- 容器：AVI（`MJPG`），每帧为 GDI+ 编码的 JPEG（质量 80，Windows 自带组件，零第三方依赖）
+- 帧率 30 fps，按**对局时间**定帧（与渲染帧率解耦）；对局结束后补录 1.5 s 结束画面再收尾
+- 帧源是渲染器的 DIB 后台缓冲（820×890，与窗口客户区一致，不含窗口边框）
+- 中途退出 / 重开时已录内容也会补写索引并保存；录像不改变模拟与随机流
 
 ## 3. 物理公式
 
@@ -147,7 +155,8 @@ src/
 │   └── world.h/.cpp      实体（Ball / Projectile / Effect）+ 物理 + 攻击 + 胜负 + 命中特效
 ├── app/
 │   ├── game.h/.cpp       控制层：真实时间 → 固定步长累加器推进 World
-│   └── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检
+│   ├── headless.h/.cpp   批跑：胜率 / 时长 / 命中率统计 + 不变量自检
+│   └── video_recorder.h/.cpp  录像：VideoRecorder（MJPEG AVI 封装）+ MatchRecorder（随对局起止）
 └── render/
     ├── renderer.h        渲染抽象接口（PumpMessages / TakeRestartRequest / Draw）
     └── win32_renderer.cpp  Win32 GDI 双缓冲窗口实现

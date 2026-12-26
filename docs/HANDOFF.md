@@ -13,6 +13,9 @@
   - `src/render/win32_renderer`：双缓冲 + HUD（血条 / 时间 / seed）+ 结束画面 + R / Esc
   - 观感：球半径 25→40、子弹半径 6→10；球内居中显示 HP 数字（font_ball_）
   - 命中特效：受击闪白 + 白描边、扩散圆环、8 粒飞溅火花、上浮伤害数字（`fx_rng_` 独立随机流）
+  - 日志：`ball_fight.log`（开局/重开 seed、对局结果、录像路径）；画面上不再显示 seed
+  - 录像：`--record` → `recordings/match_<seed>.avi`（AVI MJPEG，30 fps，GDI+ 编 JPEG；
+    对局结束补录 1.5 s 结束画面；中途退出也会补写索引保存）
   - 参数校准（球 40 / 子弹 10）：3000 局红胜率 54.8% / 50.5% / 52.2%（种子段 1 / 100000 / 500000），
     平均时长约 14.5 s，命中率红约 28% / 蓝约 24%
   - 已验证：同 seed 输出一致；窗口截图检查（HUD / 球 / 子弹 / 球内血量正常）
@@ -35,6 +38,8 @@ cmake --build --preset release
 # 可复现性：同一 seed 跑两次，输出应完全一致
 # 窗口冒烟：渲染 150 帧后自动退出，退出码应为 0
 .\build\bin\Release\ball_fight.exe --seed 7 --frames 150
+# 录像冒烟：跑 240 帧后退出，应生成 recordings/match_7.avi 并写入 ball_fight.log
+.\build\bin\Release\ball_fight.exe --seed 7 --record --frames 240
 ```
 
 ## TODO / 下一步（V1.1 候选，按兴趣挑）
@@ -57,6 +62,8 @@ cmake --build --preset release
 | 2026-12-27 | 平衡参数：狙击 1.0s/20 伤/900 速/±6°/闪避 15%；散射 1.4s/7 伤/600 速/±20°×5 发 | 批跑调出 ≈50% 胜率（见 DESIGN §5） |
 | 2026-12-27 | 球半径 40、子弹半径 10 + 球内显示 HP | 用户需求：更大更醒目；改后重跑批跑仍 ≈50% |
 | 2026-12-27 | 命中特效加强 | 纯视觉 Effect 实体 + 独立 fx RNG，不扰动模拟随机流与胜率校准 |
+| 2026-12-27 | seed 不显示在画面，只写日志 | 用户需求；录屏/观战画面更干净 |
+| 2026-12-27 | 录像用自写 AVI(MJPEG) + GDI+ 编 JPEG | 零第三方依赖；帧可直接抽 JPEG 验证；兼容性广 |
 
 ## 踩坑记录
 
@@ -71,6 +78,8 @@ cmake --build --preset release
    命令其实还在后台跑 —— 此时**别在同一终端再发命令**，等它结束
 6. 改球 / 子弹半径等物理尺寸会显著改变命中率（球 25→40 后命中率 18%→28%），
    必须重跑批跑确认胜率仍在 45%~55%
+7. GDI+ 编 JPEG 需链接 `gdiplus` + `ole32`（CreateStreamOnHGlobal），先 `GdiplusStartup`；
+   MSVC 对 `fopen` 报 C4996 → CMake 加 `_CRT_SECURE_NO_WARNINGS`
 
 ## 复现注意
 

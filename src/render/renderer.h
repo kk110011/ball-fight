@@ -19,6 +19,10 @@ class Renderer {
 
   // 把 world 的当前状态画到屏幕。
   virtual void Draw(const World& world) = 0;
+
+  // 取后台缓冲当前帧（BGRA 像素、top-down、行跨度 stride 字节），供录像使用。
+  // 不支持帧读取的实现返回 nullptr。
+  virtual const void* FrameBits(int* width, int* height, int* stride) = 0;
 };
 
 // 创建 Win32 GDI 窗口渲染器；创建失败返回 nullptr。

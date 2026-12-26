@@ -13,16 +13,21 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 
 #include "app/game.h"
 #include "app/headless.h"
+#include "app/video_recorder.h"
 #include "core/rng.h"
+#include "core/world.h"
 #include "render/renderer.h"
 
 namespace {
 
 using ball_fight::Game;
 using ball_fight::HeadlessOptions;
+using ball_fight::MatchRecorder;
+using ball_fight::MatchState;
 using ball_fight::Renderer;
 using ball_fight::Rng;
 
@@ -31,6 +36,7 @@ void PrintUsage() {
       "用法:\n"
       "  ball_fight.exe                             打开窗口对战（随机 seed）\n"
       "  ball_fight.exe --seed N                    指定 seed 打开窗口\n"
+      "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.avi\n"
       "  ball_fight.exe --headless [--games N] [--seed S]\n"
       "                                             无画面批跑（默认 1000 局）\n"
       "  ball_fight.exe --frames N                  渲染 N 帧后自动退出（自测）\n");
@@ -44,7 +50,36 @@ bool ParseSeed(const char* text, Rng::Seed* out) {
   return true;
 }
 
-int RunWindow(Rng::Seed seed, bool has_seed, int max_frames) {
+// 同时打印到控制台并追加到工作目录下的 ball_fight.log
+void LogLine(const std::string& text) {
+  std::printf("%s\n", text.c_str());
+  std::FILE* file = std::fopen("ball_fight.log", "a");
+  if (file) {
+    std::fprintf(file, "%s\n", text.c_str());
+    std::fclose(file);
+  }
+}
+
+const char* ResultText(MatchState state) {
+  switch (state) {
+    case MatchState::kRedWin:
+      return "红·狙击 获胜";
+    case MatchState::kBlueWin:
+      return "蓝·散射 获胜";
+    case MatchState::kDraw:
+      return "平局";
+    case MatchState::kOngoing:
+      break;
+  }
+  return "";
+}
+
+std::string SavedRecordingMessage(const MatchRecorder& recorder) {
+  return "录像已保存: " + recorder.path() + "（" +
+         std::to_string(recorder.frame_count()) + " 帧）";
+}
+
+int RunWindow(Rng::Seed seed, bool has_seed, int max_frames, bool record) {
   std::unique_ptr<Renderer> renderer = ball_fight::CreateWin32Renderer();
   if (!renderer) {
     std::fprintf(stderr, "窗口创建失败\n");
@@ -52,12 +87,18 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames) {
   }
 
   Game game(has_seed ? seed : Rng::RandomSeed());
-  std::printf("本局 seed: %llu（按 R 重开会换新 seed，Esc 退出）\n",
-              static_cast<unsigned long long>(game.seed()));
+  LogLine("开局 seed=" + std::to_string(game.seed()));
+
+  MatchRecorder recorder(renderer.get(), record);
+  if (const std::string path = recorder.BeginMatch(game.seed());
+      !path.empty()) {
+    LogLine("开始录像: " + path);
+  }
 
   using Clock = std::chrono::steady_clock;
   auto last_time = Clock::now();
   int frames = 0;
+  bool result_logged = false;
 
   while (renderer->PumpMessages()) {
     const auto now = Clock::now();
@@ -65,17 +106,47 @@ int RunWindow(Rng::Seed seed, bool has_seed, int max_frames) {
     last_time = now;
 
     if (renderer->TakeRestartRequest()) {
+      if (recorder.active()) {
+        recorder.Finish();
+        LogLine(SavedRecordingMessage(recorder));
+      }
       game.Restart(Rng::RandomSeed());
-      std::printf("重开，新 seed: %llu\n",
-                  static_cast<unsigned long long>(game.seed()));
+      LogLine("重开 seed=" + std::to_string(game.seed()));
+      result_logged = false;
+      if (const std::string path = recorder.BeginMatch(game.seed());
+          !path.empty()) {
+        LogLine("开始录像: " + path);
+      }
     }
 
     game.Advance(dt);
     renderer->Draw(game.world());
+
+    // 录像：对局中按 30 fps 抓帧；结束后补录结束画面并自动收尾
+    if (recorder.AfterDraw(game.world(), now)) {
+      LogLine(SavedRecordingMessage(recorder));
+    }
+
+    // 对局结果写入日志（控制台 + ball_fight.log）
+    const MatchState state = game.world().state();
+    if (state != MatchState::kOngoing && !result_logged) {
+      result_logged = true;
+      char line[160];
+      std::snprintf(line, sizeof(line), "对局结束: %s，用时 %.1f s，seed=%llu",
+                    ResultText(state), game.world().elapsed_time(),
+                    static_cast<unsigned long long>(game.seed()));
+      LogLine(line);
+    }
+
     ++frames;
     if (max_frames > 0 && frames >= max_frames) break;
 
     Sleep(1);  // 让出 CPU
+  }
+
+  if (recorder.active()) {
+    recorder.Finish();
+    LogLine(SavedRecordingMessage(recorder));
   }
   return 0;
 }
@@ -86,6 +157,7 @@ int main(int argc, char** argv) {
   SetConsoleOutputCP(CP_UTF8);  // 控制台中文输出不乱码
 
   bool headless = false;
+  bool record = false;
   int games = 1000;
   Rng::Seed seed = 0;
   bool has_seed = false;
@@ -105,6 +177,8 @@ int main(int argc, char** argv) {
       has_seed = true;
     } else if (std::strcmp(arg, "--frames") == 0 && i + 1 < argc) {
       max_frames = std::atoi(argv[++i]);
+    } else if (std::strcmp(arg, "--record") == 0) {
+      record = true;
     } else if (std::strcmp(arg, "--help") == 0 ||
                std::strcmp(arg, "-h") == 0) {
       PrintUsage();
@@ -123,5 +197,5 @@ int main(int argc, char** argv) {
     options.has_base_seed = has_seed;
     return ball_fight::RunHeadless(options);
   }
-  return RunWindow(seed, has_seed, max_frames);
+  return RunWindow(seed, has_seed, max_frames, record);
 }

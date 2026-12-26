@@ -34,10 +34,13 @@ cmake --build --preset release     # 构建
 |---|---|
 | `ball_fight.exe` | 打开窗口对战（随机 seed） |
 | `ball_fight.exe --seed N` | 指定 seed 开局（可复现） |
+| `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.avi`（MJPEG AVI，30fps） |
 | `ball_fight.exe --headless --games 1000 --seed 1` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
 | `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |
 
-窗口内操作：`R` 重开（换新 seed） / `Esc` 退出。
+窗口内操作：`R` 重开 / `Esc` 退出。
+
+日志：工作目录下的 `ball_fight.log` 记录每局 seed、胜负与录像路径（seed 不显示在画面上）。
 
 ## 目录结构
 
@@ -45,7 +48,7 @@ cmake --build --preset release     # 构建
 src/
 ├── main.cpp              入口：命令行解析 + 窗口主循环 / 批跑分发
 ├── core/                 纯模拟层（零平台依赖）：vec2 / rng / config / world
-├── app/                  控制层：game（固定步长累加器）/ headless（批跑统计）
+├── app/                  控制层：game（固定步长累加器）/ headless（批跑统计）/ video_recorder（AVI 录像）
 └── render/               renderer 抽象接口 + win32_renderer（GDI 双缓冲）
 docs/                     DESIGN.md（设计真相源）/ HANDOFF.md（会话交接）
 ```

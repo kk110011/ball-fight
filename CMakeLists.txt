@@ -12,6 +12,7 @@ add_executable(ball_fight
   src/main.cpp
   src/app/game.cpp
   src/app/headless.cpp
+  src/app/video_recorder.cpp
   src/core/rng.cpp
   src/core/world.cpp
   src/render/win32_renderer.cpp
@@ -26,10 +27,13 @@ if(MSVC)
     /Zc:__cplusplus
     /permissive-
   )
+  # 允许使用标准 C 的 fopen 等函数（不报 C4996 弃用警告）
+  target_compile_definitions(ball_fight PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 if(WIN32)
   # 统一使用宽字符版 Windows API（IDC_ARROW 等宏会展开成 W 版本）
   target_compile_definitions(ball_fight PRIVATE UNICODE _UNICODE)
-  target_link_libraries(ball_fight PRIVATE user32 gdi32)
+  # gdiplus：录像的 JPEG 编码；ole32：CreateStreamOnHGlobal
+  target_link_libraries(ball_fight PRIVATE user32 gdi32 gdiplus ole32)
 endif()
