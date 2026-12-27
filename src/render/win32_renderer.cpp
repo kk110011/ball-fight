@@ -55,7 +55,12 @@ constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
 constexpr COLORREF kColorBlueBullet = RGB(120, 210, 255);
 constexpr COLORREF kColorGasRed = RGB(140, 210, 70);   // 红方毒气（黄绿）
 constexpr COLORREF kColorGasBlue = RGB(60, 200, 150);  // 蓝方毒气（青绿）
-constexpr COLORREF kColorMineBody = RGB(76, 70, 60);   // 地雷雷体（暗色金属）
+constexpr COLORREF kColorMineBody = RGB(82, 76, 66);     // 地雷雷体（暗色金属）
+constexpr COLORREF kColorMinePit = RGB(16, 16, 22);      // 地雷坑底（比场地更暗）
+constexpr COLORREF kColorMineRim = RGB(66, 62, 56);      // 坑沿土色
+constexpr COLORREF kColorMineHorn = RGB(58, 54, 46);     // 触角
+constexpr COLORREF kColorMineEdge = RGB(140, 130, 112);  // 雷体描边
+constexpr COLORREF kColorMineHi = RGB(126, 118, 102);    // 雷体高光
 
 // 颜色线性混合：t=0 → a，t=1 → b。
 COLORREF MixColor(COLORREF a, COLORREF b, double t) {
@@ -210,6 +215,13 @@ class Win32Renderer final : public Renderer {
   HBRUSH brush_red_bullet_ = nullptr;
   HBRUSH brush_blue_bullet_ = nullptr;
   HPEN pen_border_ = nullptr;
+  // 地雷的静态外观资源（颜色和形状固定，Init 创建一次）
+  HBRUSH brush_mine_pit_ = nullptr;
+  HPEN pen_mine_rim_ = nullptr;
+  HBRUSH brush_mine_horn_ = nullptr;
+  HBRUSH brush_mine_body_ = nullptr;
+  HPEN pen_mine_edge_ = nullptr;
+  HBRUSH brush_mine_hi_ = nullptr;
   // 毒气贴图：[0]=红方（黄绿） [1]=蓝方（青绿），每色 kGasVariantCount 张
   HDC gas_dc_ = nullptr;
   HBITMAP gas_sprites_[2][kGasVariantCount] = {};
@@ -242,7 +254,13 @@ Win32Renderer::~Win32Renderer() {
                       static_cast<HGDIOBJ>(brush_blue_),
                       static_cast<HGDIOBJ>(brush_red_bullet_),
                       static_cast<HGDIOBJ>(brush_blue_bullet_),
-                      static_cast<HGDIOBJ>(pen_border_)}) {
+                      static_cast<HGDIOBJ>(pen_border_),
+                      static_cast<HGDIOBJ>(brush_mine_pit_),
+                      static_cast<HGDIOBJ>(pen_mine_rim_),
+                      static_cast<HGDIOBJ>(brush_mine_horn_),
+                      static_cast<HGDIOBJ>(brush_mine_body_),
+                      static_cast<HGDIOBJ>(pen_mine_edge_),
+                      static_cast<HGDIOBJ>(brush_mine_hi_)}) {
     if (obj) DeleteObject(obj);
   }
 }
@@ -294,6 +312,12 @@ bool Win32Renderer::Init() {
   brush_red_bullet_ = CreateSolidBrush(kColorRedBullet);
   brush_blue_bullet_ = CreateSolidBrush(kColorBlueBullet);
   pen_border_ = CreatePen(PS_SOLID, 3, kColorArenaBorder);
+  brush_mine_pit_ = CreateSolidBrush(kColorMinePit);
+  pen_mine_rim_ = CreatePen(PS_SOLID, 2, kColorMineRim);
+  brush_mine_horn_ = CreateSolidBrush(kColorMineHorn);
+  brush_mine_body_ = CreateSolidBrush(kColorMineBody);
+  pen_mine_edge_ = CreatePen(PS_SOLID, 2, kColorMineEdge);
+  brush_mine_hi_ = CreateSolidBrush(kColorMineHi);
 
   font_small_ = CreateFontW(-15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -521,35 +545,72 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   SelectObject(mem_dc_, old_font);
 }
 
+// 地雷外观（自下而上）：暗色土坑 + 浅色坑沿 → 8 根触角 → 金属雷体 + 高光
+// → 埋雷方颜色的呼吸灯（光晕 + 亮芯）。视觉半径 = 判定半径 ×1.4，更醒目。
 void Win32Renderer::DrawMines(const World& world) {
   if (world.mines().empty()) return;
-  const HGDIOBJ old_pen = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
-  // 小灯呼吸闪烁（用对局时间算，全部地雷同步）
+  constexpr int kHornCount = 8;
+  constexpr double kTwoPi = 2.0 * std::numbers::pi;
+  // 呼吸灯全部地雷同步（用对局时间算），像引信一跳一跳
   const double pulse = 0.5 + 0.5 * std::sin(world.elapsed_time() * 5.0);
+
   for (const Mine& mine : world.mines()) {
     const int cx = ToScreenX(mine.pos.x);
     const int cy = ToScreenY(mine.pos.y);
-    const int r = std::max(4, ScaleLength(mine.radius));
+    const int r = std::max(10, ScaleLength(mine.radius * 1.4));
 
-    // 埋在土里的雷体：暗色小圆 + 一点内阴影
-    const HBRUSH body = CreateSolidBrush(kColorMineBody);
-    HGDIOBJ old_brush = SelectObject(mem_dc_, body);
+    // 1) 地上的坑：暗色圆 + 浅色土沿
+    const int pit_r = r + 4;
+    HGDIOBJ old_brush = SelectObject(mem_dc_, brush_mine_pit_);
+    HGDIOBJ old_pen = SelectObject(mem_dc_, pen_mine_rim_);
+    Ellipse(mem_dc_, cx - pit_r, cy - pit_r, cx + pit_r, cy + pit_r);
+
+    // 2) 触角：8 根小三角，绕雷体一圈（经典地雷造型）
+    SelectObject(mem_dc_, brush_mine_horn_);
+    SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+    const auto at = [&](double ang, double rad) {
+      return POINT{
+          static_cast<LONG>(cx + std::lround(std::cos(ang) * rad)),
+          static_cast<LONG>(cy + std::lround(std::sin(ang) * rad))};
+    };
+    for (int i = 0; i < kHornCount; ++i) {
+      const double a = kTwoPi * i / kHornCount + 0.4;
+      const double r_in = r * 0.86;
+      const double r_out = r * 1.34;
+      POINT pts[3] = {at(a - 0.21, r_in), at(a + 0.21, r_in), at(a, r_out)};
+      Polygon(mem_dc_, pts, 3);
+    }
+
+    // 3) 雷体：深色金属圆 + 左上高光（立体感）
+    SelectObject(mem_dc_, brush_mine_body_);
+    SelectObject(mem_dc_, pen_mine_edge_);
     Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
-    SelectObject(mem_dc_, old_brush);
-    DeleteObject(body);
+    const int hi_r = std::max(2, r * 3 / 5);
+    const int hi_x = cx - r / 5;
+    const int hi_y = cy - r / 5;
+    SelectObject(mem_dc_, brush_mine_hi_);
+    SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+    Ellipse(mem_dc_, hi_x - hi_r, hi_y - hi_r, hi_x + hi_r, hi_y + hi_r);
 
-    // 顶部指示灯：埋雷方颜色，忽明忽暗（观众看得出位置，像埋在地下的引信灯）
+    // 4) 中央指示灯：埋雷方颜色，光晕 + 亮芯随脉冲忽明忽暗
     const COLORREF base =
         mine.owner == Team::kRed ? kColorRedBullet : kColorBlueBullet;
-    const COLORREF light = MixColor(kColorMineBody, base, 0.35 + 0.65 * pulse);
-    const int lr = std::max(2, r / 3);
-    const HBRUSH lamp = CreateSolidBrush(light);
-    old_brush = SelectObject(mem_dc_, lamp);
-    Ellipse(mem_dc_, cx - lr, cy - lr, cx + lr, cy + lr);
+    const int glow_r = std::max(3, r * 11 / 20);
+    const HBRUSH glow = CreateSolidBrush(
+        MixColor(kColorMineBody, base, 0.30 + 0.45 * pulse));
+    SelectObject(mem_dc_, glow);
+    Ellipse(mem_dc_, cx - glow_r, cy - glow_r, cx + glow_r, cy + glow_r);
+    const int core_r = std::max(2, r / 4);
+    const HBRUSH core = CreateSolidBrush(
+        MixColor(base, RGB(255, 255, 255), 0.25 + 0.35 * pulse));
+    SelectObject(mem_dc_, core);
+    Ellipse(mem_dc_, cx - core_r, cy - core_r, cx + core_r, cy + core_r);
+
     SelectObject(mem_dc_, old_brush);
-    DeleteObject(lamp);
+    SelectObject(mem_dc_, old_pen);
+    DeleteObject(glow);
+    DeleteObject(core);
   }
-  SelectObject(mem_dc_, old_pen);
 }
 
 void Win32Renderer::DrawPoisonClouds(const World& world) {
