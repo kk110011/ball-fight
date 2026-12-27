@@ -61,6 +61,7 @@ constexpr COLORREF kColorMineRim = RGB(66, 62, 56);      // 坑沿土色
 constexpr COLORREF kColorMineHorn = RGB(58, 54, 46);     // 触角
 constexpr COLORREF kColorMineEdge = RGB(140, 130, 112);  // 雷体描边
 constexpr COLORREF kColorMineHi = RGB(126, 118, 102);    // 雷体高光
+constexpr int kMineGlowSize = 64;  // 地雷指示灯柔光贴图边长
 
 // 颜色线性混合：t=0 → a，t=1 → b。
 COLORREF MixColor(COLORREF a, COLORREF b, double t) {
@@ -159,6 +160,43 @@ HBITMAP CreateGasSprite(COLORREF color, std::uint32_t seed) {
   return bitmap;
 }
 
+// 生成一张柔和的圆形光晕贴图（预乘 alpha）：中心实、边缘平滑衰减到 0。
+// 给地雷指示灯当「灯泡光晕」用；纯色不掺白，不会发白。
+HBITMAP CreateMineGlowSprite(COLORREF color) {
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = kMineGlowSize;
+  bmi.bmiHeader.biHeight = -kMineGlowSize;  // 负值 = top-down
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HBITMAP bitmap =
+      CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!bitmap || !bits) return nullptr;
+
+  const int cb = GetBValue(color);
+  const int cg = GetGValue(color);
+  const int cr = GetRValue(color);
+  auto* pixels = static_cast<std::uint8_t*>(bits);
+  for (int y = 0; y < kMineGlowSize; ++y) {
+    for (int x = 0; x < kMineGlowSize; ++x) {
+      const double nx = (x + 0.5) / kMineGlowSize * 2.0 - 1.0;
+      const double ny = (y + 0.5) / kMineGlowSize * 2.0 - 1.0;
+      const double r = std::sqrt(nx * nx + ny * ny);
+      const double edge = std::clamp(1.0 - r, 0.0, 1.0);
+      const double alpha = edge * edge;  // 中心最亮、向外二次衰减
+      std::uint8_t* p =
+          pixels + (static_cast<std::size_t>(y) * kMineGlowSize + x) * 4;
+      p[0] = static_cast<std::uint8_t>(cb * alpha);
+      p[1] = static_cast<std::uint8_t>(cg * alpha);
+      p[2] = static_cast<std::uint8_t>(cr * alpha);
+      p[3] = static_cast<std::uint8_t>(alpha * 255.0 + 0.5);
+    }
+  }
+  return bitmap;
+}
+
 // Win32 GDI 双缓冲渲染器：所有绘制先进内存位图，再一次性 BitBlt 到窗口。
 class Win32Renderer final : public Renderer {
  public:
@@ -222,9 +260,10 @@ class Win32Renderer final : public Renderer {
   HBRUSH brush_mine_body_ = nullptr;
   HPEN pen_mine_edge_ = nullptr;
   HBRUSH brush_mine_hi_ = nullptr;
-  // 毒气贴图：[0]=红方（黄绿） [1]=蓝方（青绿），每色 kGasVariantCount 张
+  // 地雷贴图：[0]=红方光晕（橙） [1]=蓝方光晕（青）
   HDC gas_dc_ = nullptr;
   HBITMAP gas_sprites_[2][kGasVariantCount] = {};
+  HBITMAP mine_glow_sprites_[2] = {};
 };
 
 Win32Renderer::~Win32Renderer() {
@@ -240,6 +279,7 @@ Win32Renderer::~Win32Renderer() {
     for (int v = 0; v < kGasVariantCount; ++v) {
       if (gas_sprites_[owner][v]) DeleteObject(gas_sprites_[owner][v]);
     }
+    if (mine_glow_sprites_[owner]) DeleteObject(mine_glow_sprites_[owner]);
   }
 
   for (HGDIOBJ obj : {static_cast<HGDIOBJ>(font_small_),
@@ -351,6 +391,10 @@ bool Win32Renderer::Init() {
       if (!gas_sprites_[owner][v]) return false;
     }
   }
+  // 地雷指示灯柔光贴图（红方橙 / 蓝方青，纯色不掺白）
+  mine_glow_sprites_[0] = CreateMineGlowSprite(kColorRedBullet);
+  mine_glow_sprites_[1] = CreateMineGlowSprite(kColorBlueBullet);
+  if (!mine_glow_sprites_[0] || !mine_glow_sprites_[1]) return false;
   return true;
 }
 
@@ -553,6 +597,7 @@ void Win32Renderer::DrawMines(const World& world) {
   constexpr double kTwoPi = 2.0 * std::numbers::pi;
   // 呼吸灯全部地雷同步（用对局时间算），像引信一跳一跳
   const double pulse = 0.5 + 0.5 * std::sin(world.elapsed_time() * 5.0);
+  const HGDIOBJ old_sprite = SelectObject(gas_dc_, mine_glow_sprites_[0]);
 
   for (const Mine& mine : world.mines()) {
     const int cx = ToScreenX(mine.pos.x);
@@ -592,25 +637,32 @@ void Win32Renderer::DrawMines(const World& world) {
     SelectObject(mem_dc_, GetStockObject(NULL_PEN));
     Ellipse(mem_dc_, hi_x - hi_r, hi_y - hi_r, hi_x + hi_r, hi_y + hi_r);
 
-    // 4) 中央指示灯：埋雷方颜色，光晕 + 亮芯随脉冲忽明忽暗
+    // 4) 中央指示灯：埋雷方颜色，纯色柔光晕（AlphaBlend 贴图，不发白）
+    //    + 纯色亮芯，随脉冲忽明忽暗
+    const int owner = mine.owner == Team::kRed ? 0 : 1;
     const COLORREF base =
         mine.owner == Team::kRed ? kColorRedBullet : kColorBlueBullet;
-    const int glow_r = std::max(3, r * 11 / 20);
-    const HBRUSH glow = CreateSolidBrush(
-        MixColor(kColorMineBody, base, 0.30 + 0.45 * pulse));
-    SelectObject(mem_dc_, glow);
-    Ellipse(mem_dc_, cx - glow_r, cy - glow_r, cx + glow_r, cy + glow_r);
-    const int core_r = std::max(2, r / 4);
+    const int glow_r = std::max(6, r);  // 光晕直径 = 雷体直径（边缘淡出）
+    BLENDFUNCTION blend{};
+    blend.BlendOp = AC_SRC_OVER;
+    blend.SourceConstantAlpha = static_cast<BYTE>(
+        std::lround(255.0 * (0.35 + 0.65 * pulse) * 0.85));
+    blend.AlphaFormat = AC_SRC_ALPHA;
+    SelectObject(gas_dc_, mine_glow_sprites_[owner]);
+    AlphaBlend(mem_dc_, cx - glow_r, cy - glow_r, glow_r * 2, glow_r * 2,
+               gas_dc_, 0, 0, kMineGlowSize, kMineGlowSize, blend);
+
+    const int core_r = std::max(2, r / 5);
     const HBRUSH core = CreateSolidBrush(
-        MixColor(base, RGB(255, 255, 255), 0.25 + 0.35 * pulse));
+        MixColor(kColorMineBody, base, 0.65 + 0.35 * pulse));
     SelectObject(mem_dc_, core);
     Ellipse(mem_dc_, cx - core_r, cy - core_r, cx + core_r, cy + core_r);
 
     SelectObject(mem_dc_, old_brush);
     SelectObject(mem_dc_, old_pen);
-    DeleteObject(glow);
     DeleteObject(core);
   }
+  SelectObject(gas_dc_, old_sprite);
 }
 
 void Win32Renderer::DrawPoisonClouds(const World& world) {
