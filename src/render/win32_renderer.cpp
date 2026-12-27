@@ -55,12 +55,12 @@ constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
 constexpr COLORREF kColorBlueBullet = RGB(120, 210, 255);
 constexpr COLORREF kColorGasRed = RGB(140, 210, 70);   // 红方毒气（黄绿）
 constexpr COLORREF kColorGasBlue = RGB(60, 200, 150);  // 蓝方毒气（青绿）
-constexpr COLORREF kColorMineBody = RGB(82, 76, 66);     // 地雷雷体（暗色金属）
+constexpr COLORREF kColorMineBody = RGB(68, 63, 54);     // 地雷雷体（暗色金属）
 constexpr COLORREF kColorMinePit = RGB(16, 16, 22);      // 地雷坑底（比场地更暗）
 constexpr COLORREF kColorMineRim = RGB(66, 62, 56);      // 坑沿土色
 constexpr COLORREF kColorMineHorn = RGB(58, 54, 46);     // 触角
-constexpr COLORREF kColorMineEdge = RGB(140, 130, 112);  // 雷体描边
-constexpr COLORREF kColorMineHi = RGB(126, 118, 102);    // 雷体高光
+constexpr COLORREF kColorMineEdge = RGB(116, 108, 94);   // 雷体描边
+constexpr COLORREF kColorMineHi = RGB(84, 78, 67);       // 雷体受光面（只比雷体略亮）
 constexpr int kMineGlowSize = 64;  // 地雷指示灯柔光贴图边长
 
 // 颜色线性混合：t=0 → a，t=1 → b。
@@ -626,13 +626,14 @@ void Win32Renderer::DrawMines(const World& world) {
       Polygon(mem_dc_, pts, 3);
     }
 
-    // 3) 雷体：深色金属圆 + 左上高光（立体感）
+    // 3) 雷体：暗色金属圆 + 略亮的受光面（只比雷体亮一点，
+    //    不能做成大块浅色圆，否则看起来像“小白圈”）
     SelectObject(mem_dc_, brush_mine_body_);
     SelectObject(mem_dc_, pen_mine_edge_);
     Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
     const int hi_r = std::max(2, r * 3 / 5);
-    const int hi_x = cx - r / 5;
-    const int hi_y = cy - r / 5;
+    const int hi_x = cx - r / 10;
+    const int hi_y = cy - r / 10;
     SelectObject(mem_dc_, brush_mine_hi_);
     SelectObject(mem_dc_, GetStockObject(NULL_PEN));
     Ellipse(mem_dc_, hi_x - hi_r, hi_y - hi_r, hi_x + hi_r, hi_y + hi_r);
