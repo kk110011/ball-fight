@@ -90,7 +90,7 @@ Pcm MakePoisonHit() {  // 毒气中毒：低闷的「嘶——」+ 气泡音
   return ToPcm(w);
 }
 
-Pcm MakeMineHit() {  // 地雷爆炸：低沉「轰」+ 碎屑噪声
+Pcm MakeMineHit() {  // 炸弹爆炸：低沉「轰」+ 碎屑噪声
   Wave w(static_cast<std::size_t>(0.34 * kAudioSampleRate), 0.0);
   AddTone(&w, 0.0, 0.32, 120.0, 45.0, 0.09, 0.65);
   AddTone(&w, 0.0, 0.10, 320.0, 110.0, 0.04, 0.25);

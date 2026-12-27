@@ -52,7 +52,7 @@ const char* AttackKindName(AttackKind kind) {
     case AttackKind::kPoison:
       return "毒气";
     case AttackKind::kMine:
-      return "地雷";
+      return "炸弹";
   }
   return "?";
 }
@@ -68,7 +68,7 @@ const wchar_t* AttackKindWideName(AttackKind kind) {
     case AttackKind::kPoison:
       return L"毒气";
     case AttackKind::kMine:
-      return L"地雷";
+      return L"炸弹";
   }
   return L"?";
 }
@@ -128,7 +128,7 @@ void World::SpawnBalls() {
 }
 
 void World::InitMotion(Ball& ball) {
-  // #3 初始方向、#4 初始速度（地刺 / 毒气 / 地雷球按 speed_multiplier 变速）
+  // #3 初始方向、#4 初始速度（地刺 / 毒气 / 炸弹球按 speed_multiplier 变速）
   const double speed_factor =
       ball.attack == AttackKind::kSpike    ? kSpike.speed_multiplier
       : ball.attack == AttackKind::kPoison ? kPoison.speed_multiplier
@@ -256,10 +256,10 @@ void World::UpdateAttack(Ball& shooter, const Ball& target, double dt) {
   } else if (shooter.attack == AttackKind::kPoison) {
     DropPoisonCloud(shooter);  // 毒气球：不发射子弹，在当前位置留一团毒气
   } else {
-    DropMine(shooter);  // 地雷球：不发射子弹，在当前位置埋一颗雷
+    DropMine(shooter);  // 炸弹球：不发射子弹，在当前位置放一颗炸弹
   }
 
-  // #5 随机项：下一次攻击（或下一次留毒气 / 埋雷）的间隔带随机抖动
+  // #5 随机项：下一次攻击（或下一次留毒气 / 放炸弹）的间隔带随机抖动
   shooter.attack_cooldown =
       BaseInterval(shooter.attack) *
       rng_.Uniform(1.0 - kAttackIntervalJitter, 1.0 + kAttackIntervalJitter);
@@ -372,7 +372,7 @@ void World::UpdatePoisonClouds(double dt) {
   poison_tick(red_, Team::kBlue);  // 蓝方的毒气伤红球
 }
 
-// 地雷（kMine）的「攻击」：在当前位置地下埋一颗雷（不发射子弹）。
+// 炸弹（kMine）的「攻击」：在当前位置放一颗炸弹（不发射子弹）。
 // 何时调用由 UpdateAttack 的冷却控制（间隔 = drop_interval × 抖动）。
 void World::DropMine(const Ball& owner) {
   Mine mine;
@@ -382,8 +382,8 @@ void World::DropMine(const Ball& owner) {
   mines_.push_back(mine);
 }
 
-// 地雷：敌人球体碰到（球心距 ≤ 球半径 + 地雷半径）立即引爆：
-// 敌人受 damage 伤害、地雷消失；同一步可引爆多颗；埋雷方自己踩不响。
+// 炸弹：敌人球体碰到（球心距 ≤ 球半径 + 炸弹半径）立即爆炸：
+// 敌人受 damage 伤害、炸弹消失；同一步可炸多颗；放炸弹方自己碰不响。
 void World::UpdateMines() {
   for (Mine& mine : mines_) {
     Ball& victim = mine.owner == Team::kRed ? blue_ : red_;

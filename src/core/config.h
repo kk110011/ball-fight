@@ -68,14 +68,14 @@ struct PoisonConfig {
 };
 inline constexpr PoisonConfig kPoison{};
 
-// —— 球种 5/5 · 地雷 mine（沿途往地下埋雷：敌人碰到就炸）——
-// 不发射子弹；每 drop_interval 秒在当前位置埋一颗雷（自己免疫、一直有效直到被踩爆）；
-// 敌人球体碰到地雷（球心距 ≤ 球半径 + mine_radius）立刻受 damage 伤害，地雷随即消失
+// —— 球种 5/5 · 炸弹 mine（沿途放炸弹：敌人碰到就炸）——
+// 不发射子弹；每 drop_interval 秒在当前位置放一颗炸弹（自己免疫、一直有效直到被碰）；
+// 敌人球体碰到炸弹（球心距 ≤ 球半径 + mine_radius）立刻受 damage 伤害，炸弹随即消失
 struct MineConfig {
-  double drop_interval = 1.85;    // 每隔多少秒埋一颗雷（基础值，带间隔抖动）
-  double mine_radius = 18.0;      // 地雷半径（触发距离 = 球半径 + 地雷半径）
-  double damage = 15.0;           // 踩雷伤害
-  double speed_multiplier = 1.0;  // 初速倍率（调大可加快移动 / 拉疏布雷轨迹）
+  double drop_interval = 1.85;    // 每隔多少秒放一颗炸弹（基础值，带间隔抖动）
+  double mine_radius = 18.0;      // 炸弹半径（触发距离 = 球半径 + 炸弹半径）
+  double damage = 15.0;           // 碰到炸弹的伤害
+  double speed_multiplier = 1.0;  // 初速倍率（调大可加快移动 / 拉硫炸弹轨迹）
 };
 inline constexpr MineConfig kMine{};
 

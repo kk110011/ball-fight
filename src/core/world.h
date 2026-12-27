@@ -27,16 +27,16 @@ enum class AttackKind {
   // 每 0.45 s 在当前位置留一团毒气（半径 105，持续 3.7 s，自己免疫）；
   // 敌人球心在毒气内时按「暴露时间」累计中毒，每满 0.5 s 受 12 伤（与球速无关）
   kPoison,
-  // 地雷（--vs 写 mine，画面显示「地雷」）：沿途往地下埋雷，不发射子弹
-  // 每 1.85 s 在当前位置埋 1 颗雷（半径 18，一直埋着直到被踩，自己免疫）；
-  // 敌人球体碰到地雷立刻受 15 伤，地雷随即消失
+  // 炸弹（--vs 写 mine，画面显示「炸弹」）：沿途放炸弹，不发射子弹
+  // 每 1.85 s 在当前位置放 1 颗炸弹（半径 18，一直放着直到被碰，自己免疫）；
+  // 敌人球体碰到炸弹立刻受 15 伤，炸弹随即消失
   kMine,
 };
 
 enum class MatchState { kOngoing, kRedWin, kBlueWin, kDraw };
 
 // 球的种类显示名（画面用）与命令行键名（--vs 参数用）
-const char* AttackKindName(AttackKind kind);           // "狙击" / "散射" / "地刺" / "毒气" / "地雷"
+const char* AttackKindName(AttackKind kind);           // "狙击" / "散射" / "地刺" / "毒气" / "炸弹"
 const wchar_t* AttackKindWideName(AttackKind kind);    // 宽字符版（窗口渲染用）
 bool ParseAttackKind(const char* text, AttackKind* out);  // sniper / shotgun / spike / poison / mine
 
@@ -73,13 +73,13 @@ struct PoisonCloud {
   double time_left = kPoison.cloud_lifetime;  // 剩余存在时间（秒），≤ 0 即消散
 };
 
-// 地雷球埋下的地雷：不动、一直埋在「地下」，敌人碰到即引爆并消失。
-// 只伤害 owner 的对手（埋雷方免疫）。
+// 炸弹球放下的炸弹：不动、一直留在地上，敌人碰到即爆炸并消失。
+// 只伤害 owner 的对手（放炸弹方免疫）。
 struct Mine {
-  Team owner = Team::kRed;        // 谁埋的雷
+  Team owner = Team::kRed;        // 谁放的炸弹
   Vec2 pos;
-  double radius = kMine.mine_radius;  // 地雷半径（触发距离 = 球半径 + 它）
-  bool dead = false;              // 本步内已引爆，待移除
+  double radius = kMine.mine_radius;  // 炸弹半径（触发距离 = 球半径 + 它）
+  bool dead = false;              // 本步内已爆炸，待移除
 };
 
 // 命中特效（纯视觉，不影响模拟结果；随机数用独立的 fx RNG）。

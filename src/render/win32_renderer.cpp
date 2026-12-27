@@ -55,13 +55,13 @@ constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
 constexpr COLORREF kColorBlueBullet = RGB(120, 210, 255);
 constexpr COLORREF kColorGasRed = RGB(140, 210, 70);   // 红方毒气（黄绿）
 constexpr COLORREF kColorGasBlue = RGB(60, 200, 150);  // 蓝方毒气（青绿）
-constexpr COLORREF kColorMineBody = RGB(68, 63, 54);     // 地雷雷体（暗色金属）
-constexpr COLORREF kColorMinePit = RGB(16, 16, 22);      // 地雷坑底（比场地更暗）
+constexpr COLORREF kColorMineBody = RGB(68, 63, 54);     // 炸弹弹体（暗色金属）
+constexpr COLORREF kColorMinePit = RGB(16, 16, 22);      // 炸弹坑底（比场地更暗）
 constexpr COLORREF kColorMineRim = RGB(66, 62, 56);      // 坑沿土色
 constexpr COLORREF kColorMineHorn = RGB(58, 54, 46);     // 触角
-constexpr COLORREF kColorMineEdge = RGB(116, 108, 94);   // 雷体描边
-constexpr COLORREF kColorMineHi = RGB(84, 78, 67);       // 雷体受光面（只比雷体略亮）
-constexpr int kMineGlowSize = 64;  // 地雷指示灯柔光贴图边长
+constexpr COLORREF kColorMineEdge = RGB(116, 108, 94);   // 弹体描边
+constexpr COLORREF kColorMineHi = RGB(84, 78, 67);       // 弹体受光面（只比弹体略亮）
+constexpr int kMineGlowSize = 64;  // 炸弹指示灯柔光贴图边长
 
 // 颜色线性混合：t=0 → a，t=1 → b。
 COLORREF MixColor(COLORREF a, COLORREF b, double t) {
@@ -161,7 +161,7 @@ HBITMAP CreateGasSprite(COLORREF color, std::uint32_t seed) {
 }
 
 // 生成一张柔和的圆形光晕贴图（预乘 alpha）：中心实、边缘平滑衰减到 0。
-// 给地雷指示灯当「灯泡光晕」用；纯色不掺白，不会发白。
+// 给炸弹指示灯当「灯泡光晕」用；纯色不掺白，不会发白。
 HBITMAP CreateMineGlowSprite(COLORREF color) {
   BITMAPINFO bmi{};
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -253,14 +253,14 @@ class Win32Renderer final : public Renderer {
   HBRUSH brush_red_bullet_ = nullptr;
   HBRUSH brush_blue_bullet_ = nullptr;
   HPEN pen_border_ = nullptr;
-  // 地雷的静态外观资源（颜色和形状固定，Init 创建一次）
+  // 炸弹的静态外观资源（颜色和形状固定，Init 创建一次）
   HBRUSH brush_mine_pit_ = nullptr;
   HPEN pen_mine_rim_ = nullptr;
   HBRUSH brush_mine_horn_ = nullptr;
   HBRUSH brush_mine_body_ = nullptr;
   HPEN pen_mine_edge_ = nullptr;
   HBRUSH brush_mine_hi_ = nullptr;
-  // 地雷贴图：[0]=红方光晕（橙） [1]=蓝方光晕（青）
+  // 炸弹贴图：[0]=红方光晕（橙） [1]=蓝方光晕（青）
   HDC gas_dc_ = nullptr;
   HBITMAP gas_sprites_[2][kGasVariantCount] = {};
   HBITMAP mine_glow_sprites_[2] = {};
@@ -391,7 +391,7 @@ bool Win32Renderer::Init() {
       if (!gas_sprites_[owner][v]) return false;
     }
   }
-  // 地雷指示灯柔光贴图（红方橙 / 蓝方青，纯色不掺白）
+  // 炸弹指示灯柔光贴图（红方橙 / 蓝方青，纯色不掺白）
   mine_glow_sprites_[0] = CreateMineGlowSprite(kColorRedBullet);
   mine_glow_sprites_[1] = CreateMineGlowSprite(kColorBlueBullet);
   if (!mine_glow_sprites_[0] || !mine_glow_sprites_[1]) return false;
@@ -488,7 +488,7 @@ void Win32Renderer::Draw(const World& world) {
   SelectObject(mem_dc_, old_pen);
   SelectObject(mem_dc_, old_brush);
 
-  // 地雷埋在地下：最底层；毒气云画在地面层（子弹、球之下）
+  // 炸弹在最底层；毒气云画在地面层（子弹、球之下）
   DrawMines(world);
   DrawPoisonClouds(world);
 
@@ -589,13 +589,13 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   SelectObject(mem_dc_, old_font);
 }
 
-// 地雷外观（自下而上）：暗色土坑 + 浅色坑沿 → 8 根触角 → 金属雷体 + 高光
-// → 埋雷方颜色的呼吸灯（光晕 + 亮芯）。视觉半径 = 判定半径 ×1.4，更醒目。
+// 炸弹外观（自下而上）：暗色土坑 + 浅色坑沿 → 8 根触角 → 金属弹体 + 高光
+// → 放炸弹方颜色的呼吸灯（光晕 + 亮芯）。视觉半径 = 判定半径 ×1.4，更醒目。
 void Win32Renderer::DrawMines(const World& world) {
   if (world.mines().empty()) return;
   constexpr int kHornCount = 8;
   constexpr double kTwoPi = 2.0 * std::numbers::pi;
-  // 呼吸灯全部地雷同步（用对局时间算），像引信一跳一跳
+  // 呼吸灯全部炸弹同步（用对局时间算），像引信一跳一跳
   const double pulse = 0.5 + 0.5 * std::sin(world.elapsed_time() * 5.0);
   const HGDIOBJ old_sprite = SelectObject(gas_dc_, mine_glow_sprites_[0]);
 
@@ -610,7 +610,7 @@ void Win32Renderer::DrawMines(const World& world) {
     HGDIOBJ old_pen = SelectObject(mem_dc_, pen_mine_rim_);
     Ellipse(mem_dc_, cx - pit_r, cy - pit_r, cx + pit_r, cy + pit_r);
 
-    // 2) 触角：8 根小三角，绕雷体一圈（经典地雷造型）
+    // 2) 触角：8 根小三角，绕弹体一圈（经典炸弹造型）
     SelectObject(mem_dc_, brush_mine_horn_);
     SelectObject(mem_dc_, GetStockObject(NULL_PEN));
     const auto at = [&](double ang, double rad) {
@@ -626,7 +626,7 @@ void Win32Renderer::DrawMines(const World& world) {
       Polygon(mem_dc_, pts, 3);
     }
 
-    // 3) 雷体：暗色金属圆 + 略亮的受光面（只比雷体亮一点，
+    // 3) 弹体：暗色金属圆 + 略亮的受光面（只比弹体亮一点，
     //    不能做成大块浅色圆，否则看起来像“小白圈”）
     SelectObject(mem_dc_, brush_mine_body_);
     SelectObject(mem_dc_, pen_mine_edge_);
@@ -638,12 +638,12 @@ void Win32Renderer::DrawMines(const World& world) {
     SelectObject(mem_dc_, GetStockObject(NULL_PEN));
     Ellipse(mem_dc_, hi_x - hi_r, hi_y - hi_r, hi_x + hi_r, hi_y + hi_r);
 
-    // 4) 中央指示灯：埋雷方颜色，纯色柔光晕（AlphaBlend 贴图，不发白）
+    // 4) 中央指示灯：放炸弹方颜色，纯色柔光晕（AlphaBlend 贴图，不发白）
     //    + 纯色亮芯，随脉冲忽明忽暗
     const int owner = mine.owner == Team::kRed ? 0 : 1;
     const COLORREF base =
         mine.owner == Team::kRed ? kColorRedBullet : kColorBlueBullet;
-    const int glow_r = std::max(6, r);  // 光晕直径 = 雷体直径（边缘淡出）
+    const int glow_r = std::max(6, r);  // 光晕直径 = 弹体直径（边缘淡出）
     BLENDFUNCTION blend{};
     blend.BlendOp = AC_SRC_OVER;
     blend.SourceConstantAlpha = static_cast<BYTE>(
