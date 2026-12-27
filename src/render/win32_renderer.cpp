@@ -55,6 +55,7 @@ constexpr COLORREF kColorRedBullet = RGB(255, 170, 60);
 constexpr COLORREF kColorBlueBullet = RGB(120, 210, 255);
 constexpr COLORREF kColorGasRed = RGB(140, 210, 70);   // 红方毒气（黄绿）
 constexpr COLORREF kColorGasBlue = RGB(60, 200, 150);  // 蓝方毒气（青绿）
+constexpr COLORREF kColorMineBody = RGB(76, 70, 60);   // 地雷雷体（暗色金属）
 
 // 颜色线性混合：t=0 → a，t=1 → b。
 COLORREF MixColor(COLORREF a, COLORREF b, double t) {
@@ -175,6 +176,7 @@ class Win32Renderer final : public Renderer {
   void OnKeyDown(WPARAM key);
   void DrawBall(const Ball& ball, HBRUSH base_brush, COLORREF base_color,
                 double time);
+  void DrawMines(const World& world);
   void DrawPoisonClouds(const World& world);
   void DrawEffects(const World& world);
   void DrawHpBar(int x, int y, int width, int height, double ratio,
@@ -418,7 +420,8 @@ void Win32Renderer::Draw(const World& world) {
   SelectObject(mem_dc_, old_pen);
   SelectObject(mem_dc_, old_brush);
 
-  // 毒气云画在地面层（子弹、球之下）
+  // 地雷埋在地下：最底层；毒气云画在地面层（子弹、球之下）
+  DrawMines(world);
   DrawPoisonClouds(world);
 
   // 子弹（画在球的下层）
@@ -516,6 +519,37 @@ void Win32Renderer::DrawBall(const Ball& ball, HBRUSH base_brush,
   TextOutW(mem_dc_, cx - text_size.cx / 2, cy - text_size.cy / 2, text,
            text_len);
   SelectObject(mem_dc_, old_font);
+}
+
+void Win32Renderer::DrawMines(const World& world) {
+  if (world.mines().empty()) return;
+  const HGDIOBJ old_pen = SelectObject(mem_dc_, GetStockObject(NULL_PEN));
+  // 小灯呼吸闪烁（用对局时间算，全部地雷同步）
+  const double pulse = 0.5 + 0.5 * std::sin(world.elapsed_time() * 5.0);
+  for (const Mine& mine : world.mines()) {
+    const int cx = ToScreenX(mine.pos.x);
+    const int cy = ToScreenY(mine.pos.y);
+    const int r = std::max(4, ScaleLength(mine.radius));
+
+    // 埋在土里的雷体：暗色小圆 + 一点内阴影
+    const HBRUSH body = CreateSolidBrush(kColorMineBody);
+    HGDIOBJ old_brush = SelectObject(mem_dc_, body);
+    Ellipse(mem_dc_, cx - r, cy - r, cx + r, cy + r);
+    SelectObject(mem_dc_, old_brush);
+    DeleteObject(body);
+
+    // 顶部指示灯：埋雷方颜色，忽明忽暗（观众看得出位置，像埋在地下的引信灯）
+    const COLORREF base =
+        mine.owner == Team::kRed ? kColorRedBullet : kColorBlueBullet;
+    const COLORREF light = MixColor(kColorMineBody, base, 0.35 + 0.65 * pulse);
+    const int lr = std::max(2, r / 3);
+    const HBRUSH lamp = CreateSolidBrush(light);
+    old_brush = SelectObject(mem_dc_, lamp);
+    Ellipse(mem_dc_, cx - lr, cy - lr, cx + lr, cy + lr);
+    SelectObject(mem_dc_, old_brush);
+    DeleteObject(lamp);
+  }
+  SelectObject(mem_dc_, old_pen);
 }
 
 void Win32Renderer::DrawPoisonClouds(const World& world) {

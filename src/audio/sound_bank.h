@@ -19,6 +19,7 @@ struct SoundBank {
   Pcm hit_shotgun;
   Pcm hit_spike;
   Pcm hit_poison;
+  Pcm hit_mine;
   Pcm win;
   Pcm draw;
 };

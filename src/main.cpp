@@ -62,6 +62,7 @@ void PrintUsage() {
       "  ball_fight.exe --vs 红,蓝                   指定对战双方（默认 sniper,shotgun）：\n"
       "      sniper=狙击（远程单发）  shotgun=散射（扇形五连发）\n"
       "      spike=地刺（近战触伤）  poison=毒气（沿途留毒气，敌人中毒）\n"
+      "      mine=地雷（沿途埋雷，敌人碰到爆炸）\n"
       "  ball_fight.exe --record                    录像：每局存为 recordings/match_<seed>.mp4（H.264 120 fps + AAC 音效）\n"
       "  ball_fight.exe --headless [--games N] [--seed S]\n"
       "                                             无画面批跑（默认 1000 局）\n"

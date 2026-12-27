@@ -11,10 +11,12 @@
   **普通碰撞不掉血**，只有地刺的尖刺会触伤
 - ☠️ 毒气球（poison）：不发射子弹，沿途每 0.45s 留一团毒气（半径 105，持续 3.7s，自己免疫）；
   敌人球心在毒气里按停留时间累计中毒，每累计 0.5s 掉 12 血
-- 对战双方可用 `--vs 红,蓝` 指定（`sniper` / `shotgun` / `spike` / `poison`，默认 `sniper,shotgun`）
+- 💣 地雷球（mine）：不发射子弹，沿途每 1.85s 在脚下埋一颗雷（一直有效，自己踩不响）；
+  敌人碰到即爆炸扣 15 血，地雷消失
+- 对战双方可用 `--vs 红,蓝` 指定（`sniper` / `shotgun` / `spike` / `poison` / `mine`，默认 `sniper,shotgun`）
 - 随机性：出生位置 / 初始方向 / 攻击节奏 / 瞄准偏差 / 闪避判定，
   全部由单一 seed 控制，**同 seed 结果完全可复现**
-- 音效：程序化合成（无素材文件）——命中按攻击方球种区分（狙击叮 / 散射嗒 / 地刺铛 / 毒气嘶），
+- 音效：程序化合成（无素材文件）——命中按攻击方球种区分（狙击叮 / 散射嗒 / 地刺铛 / 毒气嘶 / 地雷轰），
   胜利琶音 / 平局音；`M` 键静音
 - 胜负：HP ≤ 0 判负；60 秒超时按剩余血量判定；同时阵亡为平局
 
@@ -41,7 +43,7 @@ cmake --build --preset release     # 构建
 |---|---|
 | `ball_fight.exe` | 打开窗口对战（随机 seed） |
 | `ball_fight.exe --seed N` | 指定 seed 开局（可复现） |
-| `ball_fight.exe --vs spike,sniper` | 指定对战双方：`sniper` / `shotgun` / `spike` / `poison`（默认 `sniper,shotgun`） |
+| `ball_fight.exe --vs spike,sniper` | 指定对战双方：`sniper` / `shotgun` / `spike` / `poison` / `mine`（默认 `sniper,shotgun`） |
 | `ball_fight.exe --record` | 录像：每局存为 `recordings/match_<seed>.mp4`（MP4：1080p H.264 120fps + AAC 游戏音效） |
 | `ball_fight.exe --headless --games 1000 --seed 1 [--vs spike,sniper]` | 无画面批跑 1000 局：胜率 / 命中率 + 物理自检 |
 | `ball_fight.exe --frames N` | 渲染 N 帧后自动退出（自测用） |

@@ -25,6 +25,8 @@ double BaseInterval(AttackKind kind) {
       return kSpike.cooldown;
     case AttackKind::kPoison:
       return kPoison.drop_interval;
+    case AttackKind::kMine:
+      return kMine.drop_interval;
   }
   return 0.0;
 }
@@ -49,6 +51,8 @@ const char* AttackKindName(AttackKind kind) {
       return "地刺";
     case AttackKind::kPoison:
       return "毒气";
+    case AttackKind::kMine:
+      return "地雷";
   }
   return "?";
 }
@@ -63,6 +67,8 @@ const wchar_t* AttackKindWideName(AttackKind kind) {
       return L"地刺";
     case AttackKind::kPoison:
       return L"毒气";
+    case AttackKind::kMine:
+      return L"地雷";
   }
   return L"?";
 }
@@ -76,6 +82,8 @@ bool ParseAttackKind(const char* text, AttackKind* out) {
     *out = AttackKind::kSpike;
   } else if (std::strcmp(text, "poison") == 0) {
     *out = AttackKind::kPoison;
+  } else if (std::strcmp(text, "mine") == 0) {
+    *out = AttackKind::kMine;
   } else {
     return false;
   }
@@ -120,10 +128,11 @@ void World::SpawnBalls() {
 }
 
 void World::InitMotion(Ball& ball) {
-  // #3 初始方向、#4 初始速度（地刺 / 毒气球按 speed_multiplier 变速）
+  // #3 初始方向、#4 初始速度（地刺 / 毒气 / 地雷球按 speed_multiplier 变速）
   const double speed_factor =
       ball.attack == AttackKind::kSpike    ? kSpike.speed_multiplier
       : ball.attack == AttackKind::kPoison ? kPoison.speed_multiplier
+      : ball.attack == AttackKind::kMine   ? kMine.speed_multiplier
                                            : 1.0;
   ball.vel = FromAngle(rng_.Angle()) *
              (kBallBaseSpeed * speed_factor *
@@ -153,6 +162,7 @@ void World::Step() {
   UpdateAttack(red_, blue_, dt);
   UpdateAttack(blue_, red_, dt);
   UpdatePoisonClouds(dt);
+  UpdateMines();
 
   MoveProjectiles(dt);
   ResolveProjectileHits();
@@ -243,11 +253,13 @@ void World::UpdateAttack(Ball& shooter, const Ball& target, double dt) {
     FireSniper(shooter, target);
   } else if (shooter.attack == AttackKind::kShotgun) {
     FireShotgun(shooter, target);
-  } else {
+  } else if (shooter.attack == AttackKind::kPoison) {
     DropPoisonCloud(shooter);  // 毒气球：不发射子弹，在当前位置留一团毒气
+  } else {
+    DropMine(shooter);  // 地雷球：不发射子弹，在当前位置埋一颗雷
   }
 
-  // #5 随机项：下一次攻击（或下一次留毒气）的间隔带随机抖动
+  // #5 随机项：下一次攻击（或下一次留毒气 / 埋雷）的间隔带随机抖动
   shooter.attack_cooldown =
       BaseInterval(shooter.attack) *
       rng_.Uniform(1.0 - kAttackIntervalJitter, 1.0 + kAttackIntervalJitter);
@@ -358,6 +370,38 @@ void World::UpdatePoisonClouds(double dt) {
   };
   poison_tick(blue_, Team::kRed);  // 红方的毒气伤蓝球
   poison_tick(red_, Team::kBlue);  // 蓝方的毒气伤红球
+}
+
+// 地雷（kMine）的「攻击」：在当前位置地下埋一颗雷（不发射子弹）。
+// 何时调用由 UpdateAttack 的冷却控制（间隔 = drop_interval × 抖动）。
+void World::DropMine(const Ball& owner) {
+  Mine mine;
+  mine.owner = owner.team;
+  mine.pos = owner.pos;
+  mine.radius = kMine.mine_radius;
+  mines_.push_back(mine);
+}
+
+// 地雷：敌人球体碰到（球心距 ≤ 球半径 + 地雷半径）立即引爆：
+// 敌人受 damage 伤害、地雷消失；同一步可引爆多颗；埋雷方自己踩不响。
+void World::UpdateMines() {
+  for (Mine& mine : mines_) {
+    Ball& victim = mine.owner == Team::kRed ? blue_ : red_;
+    if (Length(victim.pos - mine.pos) > victim.radius + mine.radius) {
+      continue;  // 还没碰到
+    }
+
+    victim.hp -= kMine.damage;
+    victim.hit_flash = 1.0;
+    if (mine.owner == Team::kRed) {
+      ++red_hits_;
+    } else {
+      ++blue_hits_;
+    }
+    SpawnHitEffects(mine.owner, mine.pos, victim, kMine.damage);
+    mine.dead = true;
+  }
+  std::erase_if(mines_, [](const Mine& mine) { return mine.dead; });
 }
 
 void World::MoveProjectiles(double dt) {

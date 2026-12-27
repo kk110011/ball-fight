@@ -1,7 +1,7 @@
 #pragma once
 
 // V1.0 全部可调参数（对应 docs/DESIGN.md §5 参数表）。
-// 球种一览见 world.h 的 AttackKind；下面四个结构体就是全部球种（共 4 种）的数值。
+// 球种一览见 world.h 的 AttackKind；下面五个结构体就是全部球种（共 5 种）的数值。
 // 改数值后跑 `--headless --games 1000` 看胜率是否仍接近 50%。
 
 namespace ball_fight {
@@ -24,7 +24,7 @@ inline constexpr double kBulletRadius = 10.0;
 inline constexpr double kAttackIntervalJitter = 0.15;  // 间隔 × U(0.85, 1.15)
 inline constexpr double kInitialCooldownLo = 0.5;      // 首次冷却 = 间隔 × U(0.5, 1.0)
 
-// —— 球种 1/4 · 狙击 sniper（远程单发；默认红球）——
+// —— 球种 1/5 · 狙击 sniper（远程单发；默认红球）——
 // 每 interval 秒朝目标射 1 发高速子弹：命中扣 damage，但有 dodge_chance 概率被闪避
 struct SniperConfig {
   double interval = 1.0;        // 基础攻击间隔（秒）
@@ -35,7 +35,7 @@ struct SniperConfig {
 };
 inline constexpr SniperConfig kSniper{};
 
-// —— 球种 2/4 · 散射 shotgun（扇形连发；默认蓝球）——
+// —— 球种 2/5 · 散射 shotgun（扇形连发；默认蓝球）——
 // 每 interval 秒朝目标扇形射 fan_count 发子弹（单发伤害低、弹速慢、不会闪避）
 struct ShotgunConfig {
   double interval = 1.63;       // 基础攻击间隔（秒）
@@ -47,7 +47,7 @@ struct ShotgunConfig {
 };
 inline constexpr ShotgunConfig kShotgun{};
 
-// —— 球种 3/4 · 地刺 spike（近战：不射子弹，靠相撞的尖刺扎伤对手）——
+// —— 球种 3/5 · 地刺 spike（近战：不射子弹，靠相撞的尖刺扎伤对手）——
 struct SpikeConfig {
   double contact_damage = 30.0;    // 尖刺接触一次的伤害
   double cooldown = 1.0;           // 两次触伤之间的冷却（秒）
@@ -55,7 +55,7 @@ struct SpikeConfig {
 };
 inline constexpr SpikeConfig kSpike{};
 
-// —— 球种 4/4 · 毒气 poison（沿途留下毒气云：敌人钻进去会持续中毒）——
+// —— 球种 4/5 · 毒气 poison（沿途留下毒气云：敌人钻进去会持续中毒）——
 // 不发射子弹；每 drop_interval 秒在当前位置留一团毒气（自己免疫），
 // 敌人球心在毒气圈内时按时间累计中毒，每满 tick_interval 秒受 damage 伤害
 struct PoisonConfig {
@@ -67,5 +67,16 @@ struct PoisonConfig {
   double speed_multiplier = 1.0;  // 初速倍率（调大可加快移动 / 拉疏毒气轨迹）
 };
 inline constexpr PoisonConfig kPoison{};
+
+// —— 球种 5/5 · 地雷 mine（沿途往地下埋雷：敌人碰到就炸）——
+// 不发射子弹；每 drop_interval 秒在当前位置埋一颗雷（自己免疫、一直有效直到被踩爆）；
+// 敌人球体碰到地雷（球心距 ≤ 球半径 + mine_radius）立刻受 damage 伤害，地雷随即消失
+struct MineConfig {
+  double drop_interval = 1.85;    // 每隔多少秒埋一颗雷（基础值，带间隔抖动）
+  double mine_radius = 18.0;      // 地雷半径（触发距离 = 球半径 + 地雷半径）
+  double damage = 15.0;           // 踩雷伤害
+  double speed_multiplier = 1.0;  // 初速倍率（调大可加快移动 / 拉疏布雷轨迹）
+};
+inline constexpr MineConfig kMine{};
 
 }  // namespace ball_fight
